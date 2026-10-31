@@ -1724,6 +1724,17 @@
       }
     });
 
+    // Mirror the active module on the top header strip (primary buttons +
+    // dropdown items) so both navigations always agree.
+    document
+      .querySelectorAll("#headerNavStrip .hn-btn[data-target], #headerNavStrip .hn-item[data-target]")
+      .forEach((el) => {
+        el.classList.toggle(
+          "is-active",
+          el.getAttribute("data-target") === targetId,
+        );
+      });
+
     document.querySelectorAll(".dashboard-module").forEach((mod) => {
       mod.classList.remove("active");
       if (mod.id === targetId) {

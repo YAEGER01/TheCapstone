@@ -74,6 +74,11 @@ class BackupCodeTests(TestCase):
         code = generate_backup_codes(count=1)[0]
         self.assertFalse(backup_code_matches("ZZZZ-ZZZZ", hash_backup_code(code)))
 
+    def test_eight_digit_numeric_code_roundtrip(self):
+        # The UI shows backup codes as ####-#### (8 digits plus the hyphen).
+        self.assertTrue(backup_code_matches("1234-5678", hash_backup_code("12345678")))
+        self.assertTrue(backup_code_matches("12345678", hash_backup_code("1234-5678")))
+
 
 class EmailTotpUntouchedTests(TestCase):
     def test_existing_email_totp_still_roundtrips(self):

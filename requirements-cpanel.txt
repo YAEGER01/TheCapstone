@@ -30,6 +30,12 @@
 #   pip install -r requirements-cpanel.txt
 # Local dev stays on:
 #   pip install -r requirements.txt
+#
+# Feature map — do not strip these thinking they are optional:
+#   openpyxl  = feedback + report XLSX downloads (Export XLSX buttons 500 without it)
+#   reportlab  = feedback + report PDF downloads (WeasyPrint is absent here by design)
+#   pywebpush + qrcode = device notifications + member QR codes
+#   apscheduler = local/VPS scheduler only (cPanel Cron replaces it; harmless if installed)
 
 Django>=5.1,<6.0
 channels>=4.0,<5.0
@@ -52,3 +58,4 @@ reportlab>=4.0,<6.0
 apscheduler>=3.10,<4.0
 psutil>=7.2.2,<8.0
 watchfiles>=1.1.1,<2.0
+whitenoise>=6.6,<7.0

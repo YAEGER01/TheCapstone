@@ -239,6 +239,7 @@ def _link_proof_to_record(uploaded_file, parent_instance, officer, document_type
     )
     proof.row_signature = _compute_row_signature(saved["sha256"], parent_instance.pk)
     proof.save()
+    return proof
 
 
 def proof_upload_blocked_response(request, exc, *, table, record_id, actor, member=None, filename=""):
@@ -1145,7 +1146,9 @@ def _send_push_notifications(auditor_pending: int, president_pending: int) -> No
     vapid_private_key = settings.VAPID_PRIVATE_KEY
     vapid_public_key = settings.VAPID_PUBLIC_KEY
 
-    auditor_officers = OfficerUser.objects.filter(role="Auditor").values_list("user_id_PK", flat=True)
+    auditor_officers = OfficerUser.objects.filter(
+        role="Auditor", account_status__iexact="Active"
+    ).values_list("user_id_PK", flat=True)
     if auditor_pending > 0 and auditor_officers:
         auditor_subs = PushSubscription.objects.filter(officer_id_FK__in=list(auditor_officers))
         for sub in auditor_subs:
@@ -1169,7 +1172,9 @@ def _send_push_notifications(auditor_pending: int, president_pending: int) -> No
             except Exception as exc:
                 logger.warning("Push notification failed for auditor subscription %s: %s", sub.pk, exc)
 
-    president_officers = OfficerUser.objects.filter(role="President").values_list("user_id_PK", flat=True)
+    president_officers = OfficerUser.objects.filter(
+        role="President", account_status__iexact="Active"
+    ).values_list("user_id_PK", flat=True)
     if president_pending > 0 and president_officers:
         president_subs = PushSubscription.objects.filter(officer_id_FK__in=list(president_officers))
         for sub in president_subs:
@@ -1264,7 +1269,9 @@ def _notify_release(post, officer, request=None):
         def _release_notify_worker():
             try:
                 for role_name in ("Auditor", "President"):
-                    officer_ids = OfficerUser.objects.filter(role=role_name).values_list("user_id_PK", flat=True)
+                    officer_ids = OfficerUser.objects.filter(
+                        role=role_name, account_status__iexact="Active"
+                    ).values_list("user_id_PK", flat=True)
                     subs = PushSubscription.objects.filter(officer_id_FK__in=list(officer_ids))
                     if not subs:
                         continue
@@ -1290,7 +1297,9 @@ def _notify_release(post, officer, request=None):
                             pass
 
                 for role_name in ("Auditor", "President"):
-                    officers = OfficerUser.objects.filter(role=role_name)
+                    officers = OfficerUser.objects.filter(
+                        role=role_name, account_status__iexact="Active"
+                    )
                     recipient_emails = [o.email for o in officers if o.email]
                     if not recipient_emails:
                         continue

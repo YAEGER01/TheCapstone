@@ -71,7 +71,10 @@ def run_dues_reminders(dry_run: bool = False) -> dict:
     )
 
     members = Member.objects.filter(
-        ~Q(membership_status__iexact="Retired")
+        ~Q(membership_status__iexact="Retired"),
+        ~Q(member_classification__iexact="Retired"),
+    ).exclude(
+        member_classification__iexact="Non-Teaching",
     ).order_by("member_id_PK")
 
     sent_count = 0

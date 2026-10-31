@@ -98,6 +98,7 @@
             <label for="bulk_classification_${i}">Classification</label>
             <select id="bulk_classification_${i}" name="member_${i}_classification" autocomplete="off">
               <option value="Teaching" selected>Teaching</option>
+              <option value="Non-Teaching">Non-Teaching</option>
               <option value="Retired">Retired</option>
             </select>
           </div>

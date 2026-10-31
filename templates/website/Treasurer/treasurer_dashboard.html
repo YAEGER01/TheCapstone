@@ -584,6 +584,32 @@
       }
       .header-nav-strip .hn-btn .hn-badge { margin-left: 2px; }
       .header-nav-strip .hn-item .hn-badge { margin-left: auto; }
+      .header-nav-strip .hn-btn.hn-direct {
+        text-transform: none;
+        letter-spacing: 0;
+        align-self: center;
+        border: 1px solid rgba(27, 94, 32, 0.28);
+        border-radius: 999px;
+        background: #f2f8f2;
+        color: #14532d;
+      }
+      .header-nav-strip .hn-btn.hn-direct i {
+        font-size: 12px;
+        color: #1b5e20;
+      }
+      .header-nav-strip .hn-btn.hn-direct:hover {
+        background: #e1eedf;
+        border-color: #1b5e20;
+        color: #14532d;
+      }
+      .header-nav-strip .hn-btn.hn-direct.is-active {
+        color: #fff;
+        background: #1b5e20;
+        border-color: #1b5e20;
+      }
+      .header-nav-strip .hn-btn.hn-direct.is-active i {
+        color: #fff;
+      }
       @media (max-width: 900px) {
         .header-nav-strip {
           justify-content: flex-start;
@@ -2242,7 +2268,7 @@
     <script src="{% static 'js/shared/workflow_timeline.js' %}?v=20260927wt3" defer></script>
     
     <!-- Dashboard Navigation Script -->
-    <script src="{% static 'js/dashboard.js' %}?v=20260928nav2" defer></script>
+    <script src="{% static 'js/dashboard.js' %}?v=20261031nav3" defer></script>
     <script src="{% static 'js/shared/sidebar_peek.js' %}?v=20260928sp2"></script>
     <script src="{% static 'js/shared/realtime.js' %}?v=20260929rt1" defer></script>
     <script src="{% static 'js/shared/live_tables.js' %}?v=20260930lt1" defer></script>
@@ -2272,6 +2298,11 @@
           // Update active menu item
           allMenuItems.forEach(item => {
             item.classList.toggle('active', item.getAttribute('data-target') === target);
+          });
+
+          // Mirror the active module on the top header strip.
+          document.querySelectorAll('#headerNavStrip .hn-btn[data-target], #headerNavStrip .hn-item[data-target]').forEach(el => {
+            el.classList.toggle('is-active', el.getAttribute('data-target') === target);
           });
           
           // Update title
@@ -2919,6 +2950,8 @@
   .nav-group-title{color:rgba(255,255,255,.4);cursor:pointer;user-select:none;display:flex;align-items:center;justify-content:space-between;}
   .nav-group-title::after{content:"\25BE";font-size:9px;opacity:.7;}
   .nav-group-title.collapsed::after{content:"\25B8";}
+  .nav-primary{padding:2px 0 8px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.09);}
+  .sidebar.collapsed .nav-primary{padding-bottom:10px;margin-bottom:6px;}
   .nav-item{color:rgba(255,255,255,.74);font-size:14.5px;min-height:42px;border-radius:9px;}
   .nav-item:hover{background:rgba(255,255,255,.09);color:#fff;}
   .nav-item.active{background:var(--green);color:#fff;font-weight:600;}
@@ -2927,6 +2960,30 @@
   .nav-item:hover .ico{color:rgba(255,255,255,.74);filter:none;text-shadow:none;}
   .nav-item.active .ico{color:#fff;}
   .nav-item.active{background:var(--green);color:#fff;box-shadow:none;text-shadow:none;}
+  /* Pinned primary buttons: thin white outline + pure-white labels so the
+     daily workspace items stand out from the dimmer grouped links. */
+  .nav-primary .nav-item{
+    border:1px solid rgba(255,255,255,.5);
+    background:rgba(255,255,255,.08);
+    color:#fff;
+    font-weight:600;
+    margin:4px 0;
+    transition:background .15s,color .15s,border-color .15s,box-shadow .15s;
+  }
+  .nav-primary .nav-item .ico{color:#fff;}
+  .nav-primary .nav-item:hover{
+    background:rgba(255,255,255,.16);
+    border-color:#fff;
+    color:#fff;
+  }
+  .nav-primary .nav-item:hover .ico{color:#fff;}
+  .nav-primary .nav-item.active{
+    background:#23a55a;
+    border-color:#fff;
+    color:#fff;
+    box-shadow:0 0 0 2px rgba(255,255,255,.14),0 4px 12px rgba(0,0,0,.18);
+  }
+  .nav-primary .nav-item.active .ico{color:#fff;}
   .sidebar .menu-item[data-nav-category]:hover{background:rgba(255,255,255,.06) !important;color:#fff !important;box-shadow:none !important;text-shadow:none !important;}
   .sidebar .menu-item[data-nav-category].active{background:var(--green) !important;color:#fff !important;box-shadow:none !important;text-shadow:none !important;}
   .nav-badge{background:var(--red);}
@@ -3900,14 +3957,22 @@
     </div>
   </div>
 
-  <div class="nav-group-title">OVERVIEW</div>
-  <div class="nav-item menu-item active" data-target="dashboard-overview" onclick="window.setActiveModule('dashboard-overview')"><span class="ico"><i class="fas fa-th-large"></i></span><span class="menu-text">Dashboard</span></div>
+  <!-- Primary workspace buttons: pinned above the collapsible groups so the
+       six most-used modules stay one click away instead of living inside a
+       drawer. Order follows the Treasurer's daily workflow. -->
+  <div class="nav-primary">
+    <div class="nav-item menu-item active" data-target="dashboard-overview" onclick="window.setActiveModule('dashboard-overview')"><span class="ico"><i class="fas fa-th-large"></i></span><span class="menu-text">Dashboard</span></div>
+    <div class="nav-item menu-item" data-target="view-monthly-deduction" onclick="window.setActiveModule('view-monthly-deduction')"><span class="ico"><i class="fas fa-coins"></i></span><span class="menu-text">Record Monthly Dues</span><span class="nav-badge" id="md-attention-dot" style="display:none">0</span></div>
+    <div class="nav-item menu-item" data-target="treasurer-other-transactions"><span class="ico"><i class="fas fa-right-left"></i></span><span class="menu-text">Record Non-Due Transaction</span></div>
+    <div class="nav-item menu-item" data-target="aid-file-medical" onclick="window.setActiveModule('aid-file-medical')"><span class="ico"><i class="fas fa-file-medical"></i></span><span class="menu-text">File Medical Aid</span></div>
+    <div class="nav-item menu-item" data-target="aid-file-death" onclick="window.setActiveModule('aid-file-death')"><span class="ico"><i class="fas fa-heart-broken"></i></span><span class="menu-text">File Death Aid</span></div>
+    <div class="nav-item menu-item" data-target="treasurer-reports-management" onclick="window.setActiveModule('treasurer-reports-management')"><span class="ico"><i class="fas fa-layer-group"></i></span><span class="menu-text">Reports Management</span><span class="nav-badge" id="fund-reports-t-dot" style="display:none">0</span></div>
+  </div>
 
   <div class="nav-group-title">ISUCauFA, Inc. FUND</div>
   <div class="nav-item menu-item" data-target="fund-overview"><span class="ico"><i class="fas fa-sack-dollar"></i></span><span class="menu-text">Fund Overview</span></div>
   <div class="nav-item menu-item" data-target="fund-timeline"><span class="ico"><i class="fas fa-timeline"></i></span><span class="menu-text">Fund Timeline</span></div>
   <div class="nav-item menu-item" data-target="fund-ledger"><span class="ico"><i class="fas fa-file-invoice"></i></span><span class="menu-text">General Fund Ledger</span></div>
-  <div class="nav-item menu-item" data-target="treasurer-other-transactions"><span class="ico"><i class="fas fa-right-left"></i></span><span class="menu-text">Record Transaction</span></div>
 
   <div class="nav-group-title">MEMBERSHIP</div>
   {% comment %}<!-- Removed per request — superseded by Create Member / Create Member (Old) / Member Lists. Uncomment to restore. -->
@@ -3928,7 +3993,6 @@
 {% comment %}<div class="nav-item menu-item" data-target="view-monthly-dues-returned" onclick="window.setActiveModule('view-monthly-dues-returned')"><span class="ico"><i class="fas fa-rotate-left"></i></span><span class="menu-text">Returned Dues</span>{% if monthly_dues_returned_count %}<span class="nav-badge" style="display:inline-flex">{{ monthly_dues_returned_count }}</span>{% endif %}</div>{% endcomment %}
 {% comment %}<div class="nav-item menu-item" data-target="view-dues-tracking" onclick="window.setActiveModule('view-dues-tracking'); setTimeout(function(){if(typeof dtInit === 'function') dtInit();}, 100)"><span class="ico"><i class="fas fa-tasks"></i></span><span class="menu-text">Dues Tracking</span></div>{% endcomment %}
 {% comment %}<div class="nav-item menu-item" data-target="view-monthly-dues-approval" onclick="window.setActiveModule('view-monthly-dues-approval')"><span class="ico"><i class="fas fa-check-double"></i></span><span class="menu-text">Monthly Dues Approval</span><span class="nav-badge" id="monthly-dues-approval-dot" style="display:none">0</span></div>{% endcomment %}
-  <div class="nav-item menu-item" data-target="view-monthly-deduction" onclick="window.setActiveModule('view-monthly-deduction')"><span class="ico"><i class="fas fa-coins"></i></span><span class="menu-text">Record Monthly Dues</span><span class="nav-badge" id="md-attention-dot" style="display:none">0</span></div>
   <div class="nav-item menu-item" data-target="view-due-deposit" onclick="window.setActiveModule('view-due-deposit')"><span class="ico"><i class="fas fa-building-columns"></i></span><span class="menu-text">Due Deposit</span></div>
   <div class="nav-item menu-item" data-target="view-member-ledger" onclick="window.setActiveModule('view-member-ledger')"><span class="ico"><i class="fas fa-book"></i></span><span class="menu-text">Member Ledger</span></div>
 
@@ -3937,8 +4001,6 @@
 
   <div class="nav-group-title">AIDS &amp; CLAIMS</div>
   {% if active_aid_posts_count %}<span id="aid-claims-green-dot" style="display:none">{{ active_aid_posts_count }}</span>{% else %}<span id="aid-claims-green-dot" style="display:none">0</span>{% endif %}
-  <div class="nav-item menu-item" data-target="aid-file-medical" onclick="window.setActiveModule('aid-file-medical')"><span class="ico"><i class="fas fa-file-medical"></i></span><span class="menu-text">File Medical Aid</span></div>
-  <div class="nav-item menu-item" data-target="aid-file-death" onclick="window.setActiveModule('aid-file-death')"><span class="ico"><i class="fas fa-heart-broken"></i></span><span class="menu-text">File Death Aid</span></div>
   <div class="nav-item menu-item" data-target="treasurer-aid-release" onclick="window.setActiveModule('treasurer-aid-release')"><span class="ico"><i class="fas fa-paper-plane"></i></span><span class="menu-text">Aid Release</span><span class="nav-badge" id="release-queue-dot" style="display:none">0</span></div>
   <div class="nav-item menu-item" data-target="treasurer-returned-claims" onclick="window.setActiveModule('treasurer-returned-claims')"><span class="ico"><i class="fas fa-rotate-left"></i></span><span class="menu-text">Returned Claims</span><span class="nav-badge" id="returned-claims-dot" style="display:none">0</span></div>
 {% comment %}<div class="nav-item menu-item" data-target="view-medical-aid" data-nav-category="medical-aid" onclick="window.setActiveModule('view-medical-aid')"><span class="ico"><i class="fas fa-medkit"></i></span><span class="menu-text">Medical Aid Request</span></div>{% endcomment %}
@@ -3953,7 +4015,6 @@
 
   <div class="nav-group-title">REPORTING ENGINE</div>
   <div class="nav-item menu-item" data-target="member-deductions" style="display:none;" onclick="window.setActiveModule('member-deductions')"><span class="ico"><i class="fas fa-file-invoice"></i></span><span class="menu-text">Member Deductions</span></div>
-  <div class="nav-item menu-item" data-target="treasurer-reports-management" onclick="window.setActiveModule('treasurer-reports-management')"><span class="ico"><i class="fas fa-layer-group"></i></span><span class="menu-text">Reports Management</span><span class="nav-badge" id="fund-reports-t-dot" style="display:none">0</span></div>
   <div class="nav-item menu-item" data-target="view-document-repository" onclick="window.setActiveModule('view-document-repository')"><span class="ico"><i class="fas fa-folder-open"></i></span><span class="menu-text">Document Repository</span></div>
 
 {% comment %}<div class="nav-group-title">HISTORY</div>{% endcomment %}
@@ -4044,18 +4105,17 @@
 
         <!-- Header nav strip: static HTML + CSS dropdowns — no Turbo / deferred JS required -->
         <nav class="header-nav-strip" id="headerNavStrip" aria-label="Module navigation">
-          <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Overview <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
-            <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="dashboard-overview"><i class="fas fa-th-large"></i>Dashboard</button></li>
-            </ul>
-          </div>
+          <button type="button" class="hn-btn hn-direct is-active" data-target="dashboard-overview"><i class="fas fa-th-large"></i>Dashboard</button>
+          <button type="button" class="hn-btn hn-direct" data-target="view-monthly-deduction"><i class="fas fa-coins"></i>Record Monthly Dues<span class="hn-badge" data-badge-for="md-attention-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="treasurer-other-transactions"><i class="fas fa-right-left"></i>Record Non-Due Transaction</button>
+          <button type="button" class="hn-btn hn-direct" data-target="aid-file-medical"><i class="fas fa-file-medical"></i>File Medical Aid</button>
+          <button type="button" class="hn-btn hn-direct" data-target="aid-file-death"><i class="fas fa-heart-broken"></i>File Death Aid</button>
+          <button type="button" class="hn-btn hn-direct" data-target="treasurer-reports-management"><i class="fas fa-layer-group"></i>Reports Management<span class="hn-badge" data-badge-for="fund-reports-t-dot"></span></button>
           <div class="hn-cat">
             <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">ISUCauFA Fund <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
               <li><button type="button" class="hn-item" data-target="fund-overview"><i class="fas fa-sack-dollar"></i>Fund Overview</button></li>
               <li><button type="button" class="hn-item" data-target="fund-ledger"><i class="fas fa-file-invoice"></i>General Fund Ledger</button></li>
-              <li><button type="button" class="hn-item" data-target="treasurer-other-transactions"><i class="fas fa-right-left"></i>Record Transaction</button></li>
             </ul>
           </div>
           <div class="hn-cat">
@@ -4069,9 +4129,8 @@
             </ul>
           </div>
           <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Monthly Dues <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
+            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Monthly Dues <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="view-monthly-deduction"><i class="fas fa-coins"></i>Record Monthly Dues<span class="hn-badge" data-badge-for="md-attention-dot"></span></button></li>
               <li><button type="button" class="hn-item" data-target="view-due-deposit"><i class="fas fa-building-columns"></i>Due Deposit</button></li>
               <li><button type="button" class="hn-item" data-target="view-member-ledger"><i class="fas fa-book"></i>Member Ledger</button></li>
             </ul>
@@ -4079,16 +4138,13 @@
           <div class="hn-cat">
             <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Aids &amp; Claims <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="aid-file-medical"><i class="fas fa-file-medical"></i>File Medical Aid</button></li>
-              <li><button type="button" class="hn-item" data-target="aid-file-death"><i class="fas fa-heart-broken"></i>File Death Aid</button></li>
               <li><button type="button" class="hn-item" data-target="treasurer-aid-release"><i class="fas fa-paper-plane"></i>Release Queue<span class="hn-badge" data-badge-for="release-queue-dot"></span></button></li>
               <li><button type="button" class="hn-item" data-target="treasurer-returned-claims"><i class="fas fa-rotate-left"></i>Returned Claims<span class="hn-badge" data-badge-for="returned-claims-dot"></span></button></li>
             </ul>
           </div>
           <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Reporting <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
+            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Reporting <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="treasurer-reports-management"><i class="fas fa-layer-group"></i>Reports Management<span class="hn-badge" data-badge-for="fund-reports-t-dot"></span></button></li>
               <li><button type="button" class="hn-item" data-target="view-document-repository"><i class="fas fa-folder-open"></i>Document Repository</button></li>
             </ul>
           </div>
@@ -4181,10 +4237,60 @@
             syncSticky();
           }
 
+          function goTo(target) {
+            if (!target) return;
+            closeAllMenus();
+
+            // Prefer full app navigation when ready; otherwise immediate show/hide.
+            if (typeof window.setActiveModule === "function") {
+              try { window.setActiveModule(target); } catch (err) {}
+            }
+
+            // Always ensure the panel + menu highlight update even if setActive is a stub/slow.
+            var mods = document.querySelectorAll(".dashboard-module");
+            for (var m = 0; m < mods.length; m++) {
+              mods[m].classList.toggle("active", mods[m].id === target);
+            }
+            if (!document.getElementById(target)) {
+              var def = document.getElementById("dashboard-overview");
+              if (def) def.classList.add("active");
+            }
+            var sideItems = document.querySelectorAll(".menu-item[data-target]");
+            for (var s = 0; s < sideItems.length; s++) {
+              sideItems[s].classList.toggle(
+                "active",
+                sideItems[s].getAttribute("data-target") === target
+              );
+            }
+            var navItems = strip.querySelectorAll(".hn-item[data-target], .hn-btn[data-target]");
+            for (var h = 0; h < navItems.length; h++) {
+              navItems[h].classList.toggle(
+                "is-active",
+                navItems[h].getAttribute("data-target") === target
+              );
+            }
+            var titleEl = document.getElementById("currentModuleTitle");
+            var menuItem = document.querySelector('.menu-item[data-target="' + target + '"]');
+            if (titleEl && menuItem) {
+              var text = menuItem.querySelector(".menu-text");
+              if (text) titleEl.textContent = text.textContent.trim();
+            }
+            try { sessionStorage.setItem("caufa_treasurer_module", target); } catch (err2) {}
+            var drawer = document.getElementById("appSidebar");
+            if (drawer) drawer.classList.remove("open-mobile");
+          }
+
           strip.addEventListener("click", function (e) {
             var btn = e.target.closest(".hn-btn");
             if (btn && strip.contains(btn)) {
+              // Primary buttons navigate directly; category buttons open a menu.
+              if (btn.hasAttribute("data-target")) {
+                e.preventDefault();
+                goTo(btn.getAttribute("data-target"));
+                return;
+              }
               var cat = btn.closest(".hn-cat");
+              if (!cat) return;
               var wasOpen = cat.classList.contains("is-open");
               // Only one sticky menu: close every other, then toggle this one.
               closeAllMenus(wasOpen ? null : cat);
@@ -4212,47 +4318,7 @@
               return;
             }
 
-            var target = item.getAttribute("data-target");
-            if (!target) return;
-            closeAllMenus();
-
-            // Prefer full app navigation when ready; otherwise immediate show/hide.
-            if (typeof window.setActiveModule === "function") {
-              try { window.setActiveModule(target); } catch (err) {}
-            }
-
-            // Always ensure the panel + menu highlight update even if setActive is a stub/slow.
-            var mods = document.querySelectorAll(".dashboard-module");
-            for (var m = 0; m < mods.length; m++) {
-              mods[m].classList.toggle("active", mods[m].id === target);
-            }
-            if (!document.getElementById(target)) {
-              var def = document.getElementById("dashboard-overview");
-              if (def) def.classList.add("active");
-            }
-            var sideItems = document.querySelectorAll(".menu-item[data-target]");
-            for (var s = 0; s < sideItems.length; s++) {
-              sideItems[s].classList.toggle(
-                "active",
-                sideItems[s].getAttribute("data-target") === target
-              );
-            }
-            var hnItems = strip.querySelectorAll(".hn-item[data-target]");
-            for (var h = 0; h < hnItems.length; h++) {
-              hnItems[h].classList.toggle(
-                "is-active",
-                hnItems[h].getAttribute("data-target") === target
-              );
-            }
-            var titleEl = document.getElementById("currentModuleTitle");
-            var menuItem = document.querySelector('.menu-item[data-target="' + target + '"]');
-            if (titleEl && menuItem) {
-              var text = menuItem.querySelector(".menu-text");
-              if (text) titleEl.textContent = text.textContent.trim();
-            }
-            try { sessionStorage.setItem("caufa_treasurer_module", target); } catch (err2) {}
-            var drawer = document.getElementById("appSidebar");
-            if (drawer) drawer.classList.remove("open-mobile");
+            goTo(item.getAttribute("data-target"));
           });
 
           document.addEventListener("click", function (e) {
@@ -5028,8 +5094,8 @@
                   <div class="form-group"><label for="create_department">Department</label><select id="create_department" required><option value="">-- Select Department --</option><option>IAT</option><option>CCJE</option><option>CCSICT</option><option>PS</option><option>SAS</option><option>CBM</option><option>CED</option></select></div>
                   <div class="form-group"><label for="create_position">Academic Rank</label><select id="create_position" required style="width:100%;padding:12px 14px;border-radius:12px;border:1px solid #cfdccc;background:#fbfdfb;"><option value="">Loading positions...</option></select></div>
                 </div>
-                <input type="hidden" id="create_classification" value="Teaching" />
-                <div class="form-grid-2">
+                <div class="form-grid-3">
+                  <div class="form-group"><label for="create_classification">Member Category</label><select id="create_classification" required><option value="Teaching" selected>Teaching</option><option value="Non-Teaching">Non-Teaching</option></select></div>
                   <div class="form-group"><label for="create_membership_category">Employment Status</label><select id="create_membership_category" required><option>Permanent</option><option>Temporary</option></select></div>
                   <div class="form-group"><label for="create_amount">Membership Fee (fixed)</label><input id="create_amount" type="number" step="0.01" value="{{ membership_fee_amount|default:'100.00' }}" readonly title="Fixed amount set by the President" /></div>
                 </div>
@@ -5063,7 +5129,7 @@
                 </div>
                 <div class="form-group">
                   <label for="old_classification">Member Category</label>
-                  <select id="old_classification"><option value="Teaching" selected>Teaching</option><option value="Retired">Retired</option></select>
+                  <select id="old_classification"><option value="Teaching" selected>Teaching</option><option value="Non-Teaching">Non-Teaching</option><option value="Retired">Retired</option></select>
                   <div class="form-group" style="margin-top:10px;"><label for="old_membership_category">Membership Type</label>
                   <select id="old_membership_category"><option>Permanent</option><option>Temporary</option></select></div>
                 </div>
@@ -5150,6 +5216,7 @@
                 <select id="nml-classification" onchange="window.nxMemberLists && window.nxMemberLists.load(true)" style="padding:9px 12px;border:1px solid #cfdccc;border-radius:8px;font-size:0.85rem;background:#fff;">
                   <option value="">All classifications</option>
                   <option value="Teaching">Teaching</option>
+                  <option value="Non-Teaching">Non-Teaching</option>
                   <option value="Retired">Retired</option>
                 </select>
               </div>
@@ -9875,7 +9942,7 @@
     <script src="{% static 'js/shared/member_ledger_history.js' %}?v=20260913mlh8"></script>
     <script src="{% static 'js/shared/fund_overview.js' %}?v=20260913fx13"></script>
                      <script src="{% static 'js/Treasurer/other_transactions.js' %}?v=20261006ot12"></script>
-    <script src="{% static 'js/Treasurer/due_deposit.js' %}?v=20260925dd1"></script>
+    <script src="{% static 'js/Treasurer/due_deposit.js' %}?v=20261028dd2"></script>
 
     <script>
       // Local Storage Master State
@@ -15223,7 +15290,7 @@
       })();
     </script>
     <script>window.CAUFA_WARN_AUDIO_URL = "{% static 'audio/friendlyAlarm/loopAlarm.mp3' %}";</script>
-    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261015zt15"></script>
+    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261026otp9"></script>
     {% include "website/shared/zt_badge.html" %}
     {% include "website/partials/_officer_pin.html" %}
   <script>

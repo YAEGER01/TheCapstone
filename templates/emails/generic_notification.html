@@ -1,0 +1,35 @@
+{% extends "emails/base_notice.html" %}
+{% block email_title %}{{ notification_heading|default:"ISUCauFA, Inc. Notice" }}{% endblock %}
+{% block preheader %}{{ message|striptags|truncatechars:140 }}{% endblock %}
+{% block header_title %}{{ notification_heading|default:"Notice" }}{% endblock %}
+{% block header_sub %}An update from ISUCauFA, Inc.{% endblock %}
+{% block content %}
+<p style="font-size:16px; line-height:1.6; margin:0 0 16px;">
+  Dear <strong>{{ recipient_name|default:member_name|default:"Member" }}</strong>,
+</p>
+
+<p style="font-size:15px; line-height:1.7; margin:0 0 20px;">
+  {{ message|linebreaksbr }}
+</p>
+
+{% if receipt_number %}
+<p style="font-size:14px; line-height:1.6; margin:0 0 18px; color:#5b6b5c;">
+  Reference number: <strong>{{ receipt_number }}</strong>
+</p>
+{% endif %}
+
+{% if action_url %}
+<p style="margin:0 0 24px;">
+  <a href="{{ action_url }}" style="display:inline-block; background-color:#1b5e20; color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; padding:12px 24px; border-radius:6px;">
+    Open the portal
+  </a>
+</p>
+{% endif %}
+
+<p style="font-size:14px; line-height:1.6; margin:0; color:#5b6b5c; border-top:1px solid #eeeeee; padding-top:18px;">
+  {% if sender_name %}
+    Sent by <strong>{{ sender_name }}</strong>{% if sender_role %} ({{ sender_role }}){% endif %}.<br>
+  {% endif %}
+  If you have any questions, please contact the ISUCauFA, Inc. office handling this notice.
+</p>
+{% endblock %}

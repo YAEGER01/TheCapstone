@@ -1,0 +1,69 @@
+{% extends "emails/base_notice.html" %}
+{% block email_title %}Urgent: Aid Filing Request - ISUCauFA, Inc.{% endblock %}
+{% block preheader %}{{ sender_name|default:"The Auditor" }} asked the Treasurer to file {{ aid_label|default:"an aid" }} for {{ aid_recipient|default:"a member" }}.{% endblock %}
+{% block header_title %}Urgent: Aid Filing Request{% endblock %}
+{% block header_sub %}Please file this aid at the earliest opportunity.{% endblock %}
+{% block content %}
+<p style="font-size:16px; line-height:1.6; margin:0 0 16px;">
+  Dear <strong>{{ recipient_name|default:member_name|default:"Officer" }}</strong>,
+</p>
+
+<p style="font-size:15px; line-height:1.7; margin:0 0 20px;">
+  <strong>{{ sender_name|default:"The Auditor" }}</strong>{% if sender_role %} ({{ sender_role }}){% endif %}
+  asked the Treasurer to expedite filing of
+  <strong>{{ aid_label|default:"an aid" }}</strong> for
+  <strong>{{ aid_recipient|default:"a member" }}</strong>{% if case_suffix %} ({{ case_suffix }}){% endif %}.
+</p>
+
+<table role="presentation" width="100%" cellpadding="10" cellspacing="0" style="background-color:#f8f9fa; border-left:4px solid #c62828; border-radius:6px; margin:0 0 20px;">
+  <tr>
+    <td style="font-weight:700; color:#1b5e20; width:190px;">Aid:</td>
+    <td>{{ aid_label|default:"—" }}</td>
+  </tr>
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Member:</td>
+    <td>{{ aid_recipient|default:"—" }}</td>
+  </tr>
+  {% if case_suffix %}
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Coverage:</td>
+    <td>{{ case_suffix }}</td>
+  </tr>
+  {% endif %}
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Collected:</td>
+    <td>&#8369;{{ collected|default:"0.00" }}</td>
+  </tr>
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Available Set-aside:</td>
+    <td>&#8369;{{ set_aside|default:"0.00" }}</td>
+  </tr>
+</table>
+
+{% if custom_message %}
+<div style="background-color:#fff8e1; border-left:4px solid #ffc107; padding:14px 16px; margin:0 0 20px; border-radius:6px;">
+  <p style="font-size:14px; line-height:1.7; margin:0; color:#8a6d3b;">
+    <strong>Note from the Auditor:</strong><br>
+    {{ custom_message }}
+  </p>
+</div>
+{% endif %}
+
+<p style="font-size:15px; line-height:1.7; margin:0 0 20px;">
+  Please review the case and file the aid in the Treasurer dashboard. This request is
+  time-sensitive because the member is waiting for the release of their benefits.
+</p>
+
+{% if action_url %}
+<p style="margin:0 0 24px;">
+  <a href="{{ action_url }}" style="display:inline-block; background-color:#1b5e20; color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; padding:12px 24px; border-radius:6px;">
+    Open the Treasurer dashboard
+  </a>
+</p>
+{% endif %}
+
+<p style="font-size:14px; line-height:1.6; margin:0; color:#5b6b5c; border-top:1px solid #eeeeee; padding-top:18px;">
+  This notice is also available in your dashboard NoticeCard. Please coordinate with the
+  Auditor's Office if you need more details about the case.
+</p>
+{% endblock %}

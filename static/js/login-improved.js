@@ -534,31 +534,26 @@
     });
   }
 
-  // OTP Input Formatting
+  // OTP / backup-code input: accept the 6-digit email or authenticator
+  // code and 8-digit backup codes (####-####, 9 chars with the hyphen).
+  // Never strip letters or the separator.
   const otpInput = document.getElementById('otp');
   if (otpInput) {
-    otpInput.addEventListener('input', function (e) {
-      // Remove any non-numeric characters
-      this.value = this.value.replace(/[^0-9]/g, '');
+    const sanitizeOtp = function (value) {
+      return String(value || '')
+        .replace(/[^A-Za-z0-9\- ]/g, '')
+        .slice(0, 9);
+    };
 
-      // Limit to 6 digits
-      if (this.value.length > 6) {
-        this.value = this.value.slice(0, 6);
-      }
-
-      // Auto-submit if 6 digits entered
-      if (this.value.length === 6) {
-        // Optional: Auto-submit MFA form
-        // document.getElementById('mfaForm').submit();
-      }
+    otpInput.addEventListener('input', function () {
+      const cleaned = sanitizeOtp(this.value);
+      if (cleaned !== this.value) this.value = cleaned;
     });
 
-    // Prevent copy-paste of non-numeric
     otpInput.addEventListener('paste', function (e) {
       e.preventDefault();
       const pastedText = (e.clipboardData || window.clipboardData).getData('text');
-      const numericOnly = pastedText.replace(/[^0-9]/g, '');
-      this.value = numericOnly.slice(0, 6);
+      this.value = sanitizeOtp(pastedText);
     });
   }
 

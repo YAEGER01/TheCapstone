@@ -108,7 +108,9 @@ def dues_status_for_month(month_key: str, include_retired: bool = False) -> dict
 
     Returns {month, paid, pending, unpaid, total, paid_percentage,
     pending_percentage, unpaid_percentage} — the exact payload shape the three
-    dashboards already render.
+    dashboards already render. Non-Teaching members are excluded because they
+    have no monthly-due obligation; Retired members are excluded unless
+    ``include_retired`` is set.
     """
     try:
         year, month = month_key.split("-")
@@ -117,9 +119,11 @@ def dues_status_for_month(month_key: str, include_retired: bool = False) -> dict
         month_key = timezone.now().strftime("%Y-%m")
     year_s, month_s = month_key.split("-")
 
-    members = Member.objects.all()
+    members = Member.objects.exclude(member_classification__iexact="Non-Teaching")
     if not include_retired:
-        members = members.exclude(membership_status__iexact="retired")
+        members = members.exclude(
+            membership_status__iexact="retired"
+        ).exclude(member_classification__iexact="Retired")
 
     paid_statuses = set(Status.ALL_AUDITOR_VERIFIED)
     pending_statuses = set(Status.ALL_PENDING)

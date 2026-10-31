@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from core_system.auth_utils import create_access_session, hash_password
 from core_system.constants.policy_constants import get_monthly_dues_amount
+from core_system.officer_pin import setup_action_pin
 from core_system.models import (
     AssessmentItem,
     AssessmentWorkflowLog,
@@ -36,6 +37,7 @@ class DuesCatchupBackfillTests(TestCase):
             account_status="Active",
             mfa_enabled=False,
         )
+        setup_action_pin(officer=officer, pin="5793")
         session, token = create_access_session(
             officer=officer,
             ip_address="127.0.0.1",
@@ -151,6 +153,22 @@ class DuesCatchupBackfillTests(TestCase):
             "Retired",
             date(2026, 5, 1),
             status="Retired",
+            backfill=True,
+        )
+        response = self._post_catchup({"member_ids": [member.member_id_PK]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["generated"], 0)
+        member.refresh_from_db()
+        self.assertFalse(member.dues_backfill_pending)
+        self.assertEqual(MemberAssessment.objects.filter(member_id_FK=member).count(), 0)
+
+    def test_non_teaching_skipped_and_flag_cleared(self):
+        self._login_treasurer()
+        member = self._make_member(
+            "Non-Teaching Catchup",
+            "nonteach.catchup@isu.edu.ph",
+            "Non-Teaching",
+            date(2026, 5, 1),
             backfill=True,
         )
         response = self._post_catchup({"member_ids": [member.member_id_PK]})
@@ -313,16 +331,22 @@ class DuesCatchupBackfillTests(TestCase):
         response = self._post_catchup({"member_ids": [member.member_id_PK]})
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        # Jan, Mar, Apr, May created; Feb skipped as final_approved.
-        self.assertEqual(data["generated"], 4)
+        # Jan, Mar, Apr, May rows plus a Feb MemberCatchupDue: the closed
+        # collection itself is never reopened.
+        self.assertEqual(data["generated"], 5)
         self.assertFalse(
             MemberAssessment.objects.filter(
                 assessment_id_FK=closed,
                 member_id_FK=member,
             ).exists()
         )
-        skipped = data["results"][0]["skipped"]
-        self.assertEqual(skipped[0]["month"], "2026-02")
+        self.assertTrue(
+            MemberCatchupDue.objects.filter(
+                member_id_FK=member,
+                month=date(2026, 2, 1),
+            ).exists()
+        )
+        self.assertEqual(data["results"][0]["skipped"], [])
 
     def test_september_joiner_can_select_closed_january_to_august_dues(self):
         """Closed months become selectable catch-up, never reopened batches."""
@@ -387,6 +411,7 @@ class DuesCatchupBackfillTests(TestCase):
             reverse("treasurer_record_monthly_deductions"),
             data=json.dumps({
                 "assessment_id": september.assessment_id_PK,
+                "action_pin": "5793",
                 "members": [{
                     "member_id": joiner.member_id_PK,
                     "actual_deduction": "900.00",
@@ -397,7 +422,7 @@ class DuesCatchupBackfillTests(TestCase):
             }),
             content_type="application/json",
         )
-        self.assertEqual(record.status_code, 200)
+        self.assertEqual(record.status_code, 200, record.content)
         member_record = MemberAssessment.objects.get(
             member_id_FK=joiner, assessment_id_FK=september
         )
@@ -450,7 +475,10 @@ class DuesCatchupBackfillTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         rows = {m["member_id"]: m for m in response.json()["members"]}
-        self.assertTrue(rows[joiner.member_id_PK]["dues_backfill_pending"])
+        # Loading the roster runs the catch-up safety net, which clears the
+        # pending flag but exposes the generated obligation instead.
+        self.assertFalse(rows[joiner.member_id_PK]["dues_backfill_pending"])
+        self.assertTrue(rows[joiner.member_id_PK]["has_open_catchup"])
         self.assertTrue(rows[joiner.member_id_PK]["joined_after_month"])
         self.assertTrue(rows[joiner.member_id_PK]["mid_year_joiner"])
         self.assertEqual(rows[joiner.member_id_PK]["date_joined"], "2026-06-15")
@@ -620,6 +648,7 @@ class DuesCatchupBackfillTests(TestCase):
             reverse("treasurer_record_monthly_deductions"),
             data=json.dumps({
                 "assessment_id": september.assessment_id_PK,
+                "action_pin": "5793",
                 "members": [{"member_id": joiner.member_id_PK, "actual_deduction": "100.00"}],
             }),
             content_type="application/json",
@@ -642,6 +671,7 @@ class DuesCatchupBackfillTests(TestCase):
             reverse("treasurer_record_monthly_deductions"),
             data=json.dumps({
                 "assessment_id": september.assessment_id_PK,
+                "action_pin": "5793",
                 "members": [{"member_id": veteran.member_id_PK, "actual_deduction": "100.00"}],
             }),
             content_type="application/json",
@@ -765,6 +795,7 @@ class DuesCatchupBackfillTests(TestCase):
             reverse("treasurer_record_monthly_deductions"),
             data=json.dumps({
                 "assessment_id": current.assessment_id_PK,
+                "action_pin": "5793",
                 "members": [{
                     "member_id": member.member_id_PK,
                     "actual_deduction": "250.00",
@@ -951,6 +982,7 @@ class BackDuesChaseDisabledTests(TestCase):
             account_status="Active",
             mfa_enabled=False,
         )
+        setup_action_pin(officer=officer, pin="5793")
         session, token = create_access_session(
             officer=officer,
             ip_address="127.0.0.1",

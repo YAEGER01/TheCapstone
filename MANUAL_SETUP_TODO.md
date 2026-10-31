@@ -54,7 +54,8 @@
 - Inside `APPDIR`, rename `requirements.txt` → `requirements-local.txt`,
   then rename `requirements-cpanel.txt` → `requirements.txt`.
 - Create folder `APPDIR/logs/`.
-- Create file `APPDIR/.env` and paste the template from `.env.example`, filled in:
+- Create file `APPDIR/.env` and paste the template from `.env.example`, filled in
+  (every key below already exists in the template — just fill the blanks):
   `APP_ENV=production`, `DEBUG=False`, `CPANEL_MODE=True`,
   fresh `SECRET_KEY`, `ALLOWED_HOSTS=DOMAIN,www.DOMAIN`,
   `BASE_URL=https://DOMAIN`, `DB_HOST=localhost`, `DB_PORT=3306`,
@@ -139,11 +140,18 @@
 ## PART C — Later updates and quick fixes
 
 - **New code:** re-zip changed files on PC → File Manager overwrite →
-  Setup Python App → RESTART. (Run Pip Install again only if `requirements.txt` changed.)
+  open `/terminal/` → run `migrate` (MANDATORY every update — new database
+  columns, e.g. feedback survey kinds, only take effect after this; skipping
+  it is the #1 cause of 500 errors after an update) → if any CSS/JS/images
+  changed, run `collectstatic` → Setup Python App → RESTART.
+  (Run Pip Install again only if `requirements.txt` changed.)
 - **Changed `.env`:** edit `APPDIR/.env` in File Manager → RESTART.
 - **Site shows error:** File Manager → `APPDIR/logs/passenger.log` (top lines say why).
   Usual causes: typo in `.env`, wrong `DB_*`, Python older than 3.10.
   (Or open `/terminal/` → `logs passenger` — same file, no File Manager needed.)
+  If the error mentions a missing column/table (e.g. `no such column`,
+  `Unknown column`), the code is newer than the database: open `/terminal/`
+  → run `migrate` → RESTART.
 - **CSS/images broken:** redo B9 `collectstatic` + upload `staticfiles/`, check
   `CPANEL_MODE=True` in server `.env`, RESTART.
 - **Emails not sending:** check `APPDIR/logs/cron.log`, verify Gmail App Password

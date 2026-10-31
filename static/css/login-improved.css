@@ -388,9 +388,9 @@ body {
 
 .otp-input {
   text-align: center;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: 8px;
+  letter-spacing: 3px;
   font-family: "Courier New", monospace;
 }
 

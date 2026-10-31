@@ -1517,8 +1517,10 @@ console.log("=== MONTHLY DEDUCTION JS LOADED - VERSION 20261004mdp97 ===");
         : (savedDraft.actual || 0);
       /* Payment obligation by classification (By-Laws): Retired members owe
          nothing: their row is locked with zeros but stays listed so the
-         record is never removed. Teaching members owe every item. */
+         record is never removed. Teaching members owe every item.
+         Non-Teaching members owe aid-fund items but not the monthly due. */
       const isRetired = m.classification === "Retired" || m.membership_status === "Retired";
+      const isNonTeaching = m.classification === "Non-Teaching";
       const isExcluded = Boolean(m.is_excluded) || Boolean(savedDraft.excluded);
       /* Unpaid-month checkboxes are interactive only on editable rows: a
          submitted/read-only month, a retired row, or an excluded row renders
@@ -1528,8 +1530,10 @@ console.log("=== MONTHLY DEDUCTION JS LOADED - VERSION 20261004mdp97 ===");
 
       const itemChips = items.map((i) => {
         const covered = checkedIds.includes(i.item_id);
-        const notRequired = isRetired;
-        const exemptNote = "not required (Retired)";
+        const notRequired = isRetired || (isNonTeaching && i.purpose === "monthly_due");
+        const exemptNote = isRetired
+          ? "not required (Retired)"
+          : "not required (Non-Teaching)";
         const amount = notRequired ? 0 : i.amount;
         const chipStyle = notRequired
           ? "background:#f1f3f1; border:2px dashed #c3cdc5; color:#8a949e; box-shadow:none;"
@@ -1662,7 +1666,7 @@ console.log("=== MONTHLY DEDUCTION JS LOADED - VERSION 20261004mdp97 ===");
           <td class="mdp-row-number" style="text-align:center; color:#8a949e; font-size:0.75rem; font-variant-numeric:tabular-nums;">${index + 1}</td>
           <td><div class="mdp-name">${esc(m.member_name)}</div><div class="mdp-dept">${esc(m.department || "—")}</div><div class="mdp-badges">${classChip}${catchupPills.join("")}</div></td>
           <td aria-hidden="true"></td>
-          <td><input type="number" class="md-actual-input mdp-actual" step="0.01" min="0" value="${Number(base).toFixed(2)}" placeholder="0.00" ${inputAttrs} ${isExcluded ? "disabled" : ""} oninput="mdRefreshRow(this)" onkeydown="mdHandleAmountKeydown(event, this)" /></td>
+          <td><input type="number" class="md-actual-input mdp-actual" step="0.01" min="0" max="${(Number(memberStandard) + (Number(unpaidTotal || m.prior_outstanding) || 0)).toFixed(2)}" value="${Number(base).toFixed(2)}" placeholder="0.00" ${inputAttrs} ${(isExcluded || !(Number(unpaidTotal || m.prior_outstanding) > 0.005)) ? "disabled" : ""} oninput="mdRefreshRow(this)" onkeydown="mdHandleAmountKeydown(event, this)" /></td>
           <td class="mdp-item-cell"><div class="mdp-chips">${itemChips || `<span class="mdp-note-line" style="margin:0;">No assessment items</span>`}</div></td>
           <td style="text-align:center;">${priorChip || '<span style="color:#9e9e9e;">—</span>'}</td>
           <td aria-hidden="true"></td>
@@ -3087,6 +3091,12 @@ console.log("=== MONTHLY DEDUCTION JS LOADED - VERSION 20261004mdp97 ===");
       const input = row.querySelector(".md-actual-input");
       if (input && arg === input) row.dataset.manual = "0";
       const standard = Number(row.dataset.standard) || 0;
+      const unpaidTotal = Number(row.dataset.unpaidTotal) || Number(row.dataset.prior) || 0;
+      const maxAllowed = standard + unpaidTotal;
+      if (input && input.value !== "") {
+        const v = parseFloat(input.value);
+        if (Number.isFinite(v) && v > maxAllowed) input.value = maxAllowed.toFixed(2);
+      }
       const memberChecked = !!row.querySelector(".md-member-check")?.checked;
       const funds = parseFloat(input?.value) || 0;
       /* "Total Collected" IS the member's real payroll deduction. The ticked

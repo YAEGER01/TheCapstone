@@ -27,14 +27,26 @@
 RedirectMatch 404 "(^|/)backups(/|$)"
 
 # --- Static caching (Django still sets no-cache on HTML via middleware) ---
+# 1-year for WhiteNoise-hashed files (?v= pins the rest). HTML is never
+# cached here — NoCacheMiddleware + Django own it.
 <IfModule mod_expires.c>
   ExpiresActive On
-  ExpiresByType text/css "access plus 30 days"
-  ExpiresByType application/javascript "access plus 30 days"
-  ExpiresByType image/png "access plus 30 days"
-  ExpiresByType image/jpeg "access plus 30 days"
-  ExpiresByType image/webp "access plus 30 days"
-  ExpiresByType font/woff2 "access plus 30 days"
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType image/png "access plus 1 year"
+  ExpiresByType image/jpeg "access plus 1 year"
+  ExpiresByType image/webp "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 year"
+  ExpiresByType font/woff2 "access plus 1 year"
+  ExpiresByType font/woff "access plus 1 year"
+</IfModule>
+
+# --- Gzip the 11MB vendored bundle (FA 1.4MB, tailwind-play, chart.js) ---
+# WhiteNoise already gzips when Django serves /static/; this covers the
+# case where Apache serves STATIC_ROOT directly. No effect on HTML API.
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/css application/javascript text/javascript
+  AddOutputFilterByType DEFLATE image/svg+xml font/woff2 font/woff application/json
 </IfModule>
 
 # --- Don't expose Python internals ---

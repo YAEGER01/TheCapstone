@@ -1,0 +1,54 @@
+{% extends "emails/base_notice.html" %}
+{% block email_title %}{{ report_status|default:"Fund Report Update" }} - ISUCauFA, Inc.{% endblock %}
+{% block preheader %}{{ message|striptags|truncatechars:140 }}{% endblock %}
+{% block header_title %}{{ report_status|default:"Fund Report Update" }}{% endblock %}
+{% block header_sub %}{{ report_title|default:"Organization Fund Report" }} &middot; {{ report_period|default:"" }}{% endblock %}
+{% block content %}
+<p style="font-size:16px; line-height:1.6; margin:0 0 16px;">
+  Dear <strong>{{ recipient_name|default:member_name|default:"Officer" }}</strong>,
+</p>
+
+<p style="font-size:15px; line-height:1.7; margin:0 0 20px;">
+  {{ message|linebreaksbr }}
+</p>
+
+<table role="presentation" width="100%" cellpadding="10" cellspacing="0" style="background-color:#f8f9fa; border-left:4px solid #1b5e20; border-radius:6px; margin:0 0 20px;">
+  <tr>
+    <td style="font-weight:700; color:#1b5e20; width:190px;">Report:</td>
+    <td>{{ report_title|default:"Organization Fund Report" }}</td>
+  </tr>
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Period:</td>
+    <td>{{ report_period|default:"—" }}</td>
+  </tr>
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Status:</td>
+    <td><strong>{{ report_status|default:"Updated" }}</strong></td>
+  </tr>
+  {% if sender_name %}
+  <tr>
+    <td style="font-weight:700; color:#1b5e20;">Action by:</td>
+    <td>{{ sender_name }}{% if sender_role %} ({{ sender_role }}){% endif %}</td>
+  </tr>
+  {% endif %}
+  {% if remarks %}
+  <tr>
+    <td style="font-weight:700; color:#1b5e20; vertical-align:top;">Remarks:</td>
+    <td>{{ remarks|linebreaksbr }}</td>
+  </tr>
+  {% endif %}
+</table>
+
+{% if action_url %}
+<p style="margin:0 0 24px;">
+  <a href="{{ action_url }}" style="display:inline-block; background-color:#1b5e20; color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; padding:12px 24px; border-radius:6px;">
+    View the report
+  </a>
+</p>
+{% endif %}
+
+<p style="font-size:14px; line-height:1.6; margin:0; color:#5b6b5c; border-top:1px solid #eeeeee; padding-top:18px;">
+  You are receiving this because you are part of the ISUCauFA, Inc. report workflow.
+  Please review the report in your dashboard and take the next required action.
+</p>
+{% endblock %}

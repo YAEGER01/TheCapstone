@@ -379,8 +379,8 @@
                   type="text"
                   inputmode="text"
                   autocomplete="one-time-code"
-                  maxlength="12"
-                  placeholder="000000 or backup code"
+                  maxlength="9"
+                  placeholder="000000 or ####-####"
                   required
                   autofocus
                   class="form-input otp-input"
@@ -423,7 +423,7 @@
     </div>
 
     <!-- Scripts -->
-    <script src="{% static 'js/login-improved.js' %}?v=20261008bot1"></script>
+    <script src="{% static 'js/login-improved.js' %}?v=20261026otp9"></script>
     {% include "website/partials/_cookie_notice.html" %}
     
     {% if form.mfa_required %}
@@ -459,7 +459,7 @@
 
           var otp = otpInput.value.trim();
           var isTotp = /^\d{6}$/.test(otp);
-          var isBackup = /^[A-Za-z0-9][A-Za-z0-9\- ]{7,11}$/.test(otp);
+          var isBackup = /^[A-Za-z0-9][A-Za-z0-9\- ]{7,8}$/.test(otp);
           if (!otp || (!isTotp && !isBackup)) {
             showError("Enter the 6-digit code or a saved backup code.");
             setLoading(false);

@@ -4,6 +4,7 @@ from datetime import date
 
 from django.utils import timezone
 
+from core_system.constants.policy_constants import is_exempt_from_monthly_dues
 from core_system.constants.status_constants import Status
 from core_system.models import (
     AidTrackingPost,
@@ -25,7 +26,11 @@ def _get_grace_period_days(default: int = 15) -> int:
 
 
 def active_members_qs():
-    return Member.objects.exclude(membership_status__iexact="retired")
+    return (
+        Member.objects.exclude(membership_status__iexact="retired")
+        .exclude(member_classification__iexact="Retired")
+        .exclude(member_classification__iexact="Non-Teaching")
+    )
 
 
 def _get_paid_members_for_period(year: int, month: int) -> set[int]:
@@ -82,7 +87,7 @@ def member_dues_status(member, year: int | None = None, month: int | None = None
     year = year or today.year
     month = month or today.month
 
-    if member.membership_status and member.membership_status.lower() == "retired":
+    if is_exempt_from_monthly_dues(member):
         return "exempt"
 
     month_str = f"{year}-{month:02d}"
@@ -116,7 +121,7 @@ def member_dues_status_range(member, periods: list[tuple[int, int]]):
     if len(periods) == 1:
         return member_dues_status(member, *periods[0])
 
-    if member.membership_status and member.membership_status.lower() == "retired":
+    if is_exempt_from_monthly_dues(member):
         return "exempt"
 
     labels = [f"{y}-{m:02d}" for (y, m) in periods]
@@ -203,7 +208,7 @@ def dues_overdue_bucket(member, year: int | None = None, month: int | None = Non
     year = year or today.year
     month = month or today.month
 
-    if member.membership_status and member.membership_status.lower() == "retired":
+    if is_exempt_from_monthly_dues(member):
         return None
 
     status = member_dues_status(member, year, month)

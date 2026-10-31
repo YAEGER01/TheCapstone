@@ -12,6 +12,17 @@ class FetchGuardTests(TestCase):
         # omitting it silently kills every sidebar button incl. logout.
         self.assertIn("https://cdn.jsdelivr.net", csp)
 
+    def test_csp_upgrades_insecure_requests_only_on_https(self):
+        # Plain-HTTP LAN access must NOT send upgrade-insecure-requests, or the
+        # browser rewrites /static/* to https://<ip>:8000 and the page renders
+        # unstyled (no CSS/JS/images).
+        http_csp = self.client.get("/login/").get("Content-Security-Policy", "")
+        self.assertNotIn("upgrade-insecure-requests", http_csp)
+        https_csp = self.client.get(
+            "/login/", secure=True
+        ).get("Content-Security-Policy", "")
+        self.assertIn("upgrade-insecure-requests", https_csp)
+
     def test_cross_site_post_blocked(self):
         r = self.client.post("/api/push/health/", {}, HTTP_SEC_FETCH_SITE="cross-site")
         self.assertEqual(r.status_code, 403)

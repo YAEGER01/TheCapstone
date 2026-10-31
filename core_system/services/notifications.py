@@ -22,7 +22,6 @@ import time
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
-from django.core.mail import send_mail
 from django.db import close_old_connections
 from django.utils import timezone
 
@@ -36,12 +35,27 @@ NOTIFICATION_CHANNEL_PUSH = "push"
 EMAIL_SUBJECT_NAMES = {
     "zt_new_login": "New Sign-In to Your Account",
     "zt_medium": "Quick Security Notice",
+    "zt_netlock": "Security Check: Network Change",
+    "AID_FILE_EXPEDITE": "Urgent: Aid Filing Request",
+    "Aid Contribution Reminder": "Aid Contribution Reminder",
+    "Aid Contribution": "Aid Contribution Notice",
+    "Claim Released": "Aid Release Notice",
+    "Membership": "Membership Update",
+    "Membership Approved": "Membership Approved",
+    "officer_account_action": "Officer Account Update",
+    "Fund Report Submitted": "Fund Report Submitted for Audit",
+    "Fund Report Verified": "Fund Report Verified",
+    "Fund Report Returned": "Fund Report Returned for Revision",
+    "Fund Report Approved": "Fund Report Approved",
+    "Fund Report Rejected": "Fund Report Rejected",
 }
 
 
 def email_subject_for(notification_type: str) -> str:
     """Human-friendly email subject for a notification type."""
-    friendly = EMAIL_SUBJECT_NAMES.get(notification_type, notification_type)
+    friendly = EMAIL_SUBJECT_NAMES.get(notification_type)
+    if not friendly:
+        friendly = re.sub(r"[_\-]+", " ", str(notification_type or "")).strip().title()
     return f"ISUCauFA, Inc.: {friendly}"
 
 
@@ -78,22 +92,12 @@ def _send_notification_email(
 
         try:
             subject = email_subject_for(notification_type)
-            if html_template:
-                send_html_email(
-                    subject=subject,
-                    recipient_list=[recipient_contact],
-                    html_template=html_template,
-                    context=thread_template_context or {},
-                )
-            else:
-                # Fallback to plain text for notification types without templates
-                send_mail(
-                    subject=subject,
-                    message=message,
-                    from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[recipient_contact],
-                    fail_silently=True,
-                )
+            send_html_email(
+                subject=subject,
+                recipient_list=[recipient_contact],
+                html_template=html_template or "emails/generic_notification.html",
+                context=thread_template_context or {},
+            )
             logger.info("Email sent successfully to %s for notification: %s", recipient_contact, notification_type)
         finally:
             close_old_connections()
@@ -480,20 +484,36 @@ def notify(
                 "Monthly Deduction": "emails/monthly_deduction_update.html",
                 "zt_new_login": "emails/zt_security_notice.html",
                 "zt_medium": "emails/zt_security_notice.html",
+                "AID_FILE_EXPEDITE": "emails/aid_file_expedite.html",
+                "Fund Report Submitted": "emails/fund_report_status.html",
+                "Fund Report Verified": "emails/fund_report_status.html",
+                "Fund Report Returned": "emails/fund_report_status.html",
+                "Fund Report Approved": "emails/fund_report_status.html",
+                "Fund Report Rejected": "emails/fund_report_status.html",
             }
 
-            # Check if there's a template for this notification type
-            html_template = template_map.get(notification_type)
+            # Every notification gets branded HTML. Types without a dedicated
+            # template fall back to the shared generic notice instead of a
+            # plain-text email.
+            html_template = template_map.get(
+                notification_type, "emails/generic_notification.html"
+            )
 
             if html_template:
                 # Use HTML template with full branding
                 thread_template_context = {
                     "member_name": recipient_name,
+                    "recipient_name": recipient_name,
                     "notification_type": notification_type,
+                    "notification_heading": EMAIL_SUBJECT_NAMES.get(
+                        notification_type, notification_type
+                    ),
                     "message": message,
                     "sender_name": sender_name,
                     "sender_role": sender_role,
                     "receipt_number": receipt_number,
+                    "action_url": _abs_url(url),
+                    "category": category or "general",
                 }
 
                 # Merge with provided context if available
@@ -866,8 +886,12 @@ def send_member_push(member=None, *, notification_type: str, message: str, url: 
         finally:
             close_old_connections()
 
-    _push_worker(list(subs), notification_type, message, url)
-
+    threading.Thread(
+        target=_push_worker,
+        args=(list(subs), notification_type, message, url),
+        daemon=True,
+        name="send-member-push",
+    ).start()
 
 def notify_officer(
     officer,
@@ -877,9 +901,15 @@ def notify_officer(
     category: str | None = None,
     url: str = "/",
     send_push: bool = True,
+    sender_name: str = "",
+    sender_role: str = "",
     receipt_number: str = "",
+    extra_context: dict | None = None,
+    send_email: bool = True,
+    create_notification: bool = True,
 ) -> None:
-    """Notify an OfficerUser instance (in-app + phone push + live bell dot)."""
+    """Notify an OfficerUser instance (in-app + phone push + live bell
+    dot + branded email)."""
     if officer is None:
         return
     notify(
@@ -891,7 +921,13 @@ def notify_officer(
         recipient_contact=getattr(officer, "email", "") or "",
         category=category,
         url=url,
+        send_push=send_push,
+        sender_name=sender_name,
+        sender_role=sender_role,
         receipt_number=receipt_number,
+        extra_context=extra_context,
+        send_email=send_email,
+        create_notification=create_notification,
         ws_group=f"{str(officer.role or '').lower()}_dashboard",
         ws_payload={
             "type": "notification_created",
@@ -901,5 +937,4 @@ def notify_officer(
                 "category": category or "general",
             },
         },
-        send_push=send_push,
     )

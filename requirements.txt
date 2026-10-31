@@ -1,3 +1,10 @@
+# Local dev + VPS full install. cPanel shared hosting uses
+# requirements-cpanel.txt instead (same app minus unbuildable packages).
+#
+# Feature map — do not strip these thinking they are optional:
+#   openpyxl  = feedback + report XLSX downloads (Export XLSX buttons 500 without it)
+#   reportlab  = feedback + report PDF downloads (WeasyPrint fallback)
+#   pywebpush + qrcode = device notifications + member QR codes
 Django>=5.1,<6.0
 channels>=4.0,<5.0
 daphne>=4.0,<5.0
@@ -29,3 +36,4 @@ watchfiles>=1.1.1,<2.0
 uvicorn[standard]>=0.24,<1.0
 weasyprint>=61.0,<65.0
 django-browser-reload>=1.0,<2.0
+whitenoise>=6.6,<7.0

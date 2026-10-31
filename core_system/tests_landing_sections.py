@@ -1,5 +1,5 @@
 """Landing-page visibility toggles: store round-trip + template gating."""
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 
 from core_system.landing_sections import (
     get_landing_sections,
@@ -7,6 +7,7 @@ from core_system.landing_sections import (
     set_landing_sections,
 )
 from core_system.models import SystemSetting
+from core_system.public_views import homepage_copy
 
 
 class LandingSectionStoreTests(TestCase):
@@ -27,8 +28,11 @@ class LandingSectionStoreTests(TestCase):
 
 
 class LandingTemplateGatingTests(TestCase):
+    def _render_homepage(self):
+        return homepage_copy(RequestFactory().get("/"))
+
     def test_cards_and_nav_visible_by_default(self):
-        r = self.client.get("/")
+        r = self._render_homepage()
         self.assertEqual(r.status_code, 200)
         html = r.content.decode()
         self.assertIn(">Announcements</h3>", html)
@@ -39,7 +43,7 @@ class LandingTemplateGatingTests(TestCase):
     def test_hidden_card_and_nav_omitted(self):
         set_landing_sections({"announcements": False, "placeholder_card": False,
                               "nav_officers": False})
-        r = self.client.get("/")
+        r = self._render_homepage()
         self.assertEqual(r.status_code, 200)
         html = r.content.decode()
         self.assertNotIn(">Announcements</h3>", html)

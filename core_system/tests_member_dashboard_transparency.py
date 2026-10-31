@@ -555,6 +555,31 @@ class PersonalRecordsTests(TransparencyTestBase):
             "a retired member must not be shown unpaid dues months",
         )
 
+    def test_dues_matrix_never_bills_non_teaching_dues(self):
+        """Non-Teaching members are outside monthly-due collection, so the
+        dues grid must not show them unpaid dues months."""
+        staff_user = self._officer("Member", "pr_non_teaching")
+        self._member(
+            staff_user,
+            name="Non-Teaching Member",
+            employee_id="pr-004",
+            membership_status="Permanent",
+            member_classification="Non-Teaching",
+        )
+        self._login(staff_user)
+
+        data = self.client.get("/api/member/records/dues-matrix/?months=6", **AJAX).json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["is_non_teaching"])
+        self.assertFalse(
+            [g for g in data["grid"] if g["status"] == "Unpaid"],
+            "a Non-Teaching member must not be shown unpaid dues months",
+        )
+        self.assertTrue(
+            all(g["status"] == "Non-Teaching" for g in data["grid"]),
+            data["grid"],
+        )
+
     def test_contributions_endpoint_returns_empty_not_error(self):
         data = self.client.get("/api/member/records/contributions/", **AJAX).json()
         self.assertTrue(data["ok"])

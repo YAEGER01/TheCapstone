@@ -308,6 +308,12 @@
     .ov-month-btn.open .ov-month-chev { transform: rotate(180deg); color: #fff; }
     .ov-month-btn:disabled { opacity: .7; cursor: wait; }
 
+    /* Keep the complete period control and month tiles tappable on phones. */
+    .due-period-btn { touch-action: manipulation; }
+    .due-period-btn > span { pointer-events: none; }
+    .due-period-pop { touch-action: manipulation; }
+    .due-period-pop .ov-mbtn { min-height: 44px; touch-action: manipulation; pointer-events: auto; }
+
     /* Due print popup — on narrow screens (or whenever the anchored popup
        would overflow the viewport) it becomes a fixed centered dialog. */
     #duePrintPop.due-pop-centered {
@@ -842,8 +848,15 @@
     .fab-nav {
       position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 120;
       flex-direction: column; align-items: flex-end; gap: 12px;
+      /* The closed drawer is invisible but still has a full box. Without this
+         it swallows taps on the content beneath it (right-hand month columns,
+         right-aligned buttons) on phones. Re-enable only the toggle while
+         closed and the whole drawer while it is actually open. */
+      pointer-events: none;
     }
-    .fab-drawer { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    .fab-nav.open { pointer-events: auto; }
+    .fab-drawer { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+    .fab-nav.open .fab-drawer { pointer-events: auto; }
     .fab-nav .fab-drawer-item {
       display: flex; align-items: center; gap: 10px;
       background: #fff; color: var(--green-900);
@@ -878,6 +891,7 @@
       width: 56px; height: 56px; border-radius: 50%; border: none; cursor: grab;
       background: var(--green-900); color: #fff;
       display: flex; align-items: center; justify-content: center;
+      pointer-events: auto;
       box-shadow: 0 12px 28px -8px rgba(27, 94, 32, .55);
       transition: transform .18s ease, background .15s;
       touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
@@ -1281,7 +1295,7 @@
             <div class="grid-stats" style="margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));">
               <div class="stat" style="box-shadow:none;">
                 <div class="stat-label">Total Deducted</div>
-                <div class="stat-value ok" style="font-size:clamp(18px,2.2vw,24px);">₱{{ total_dues_paid|floatformat:2 }}</div>
+                <div class="stat-value ok" style="font-size:clamp(18px,2.2vw,24px);">₱{{ current_year_dues_paid|floatformat:2 }}</div>
               </div>
               <div class="stat" style="box-shadow:none;">
                 <div class="stat-label">Unpaid Balance</div>
@@ -1304,7 +1318,7 @@
                     <i class="fa-solid fa-chevron-down ov-month-chev"></i>
                   </span>
                 </button>
-                <div id="ovMonthPop" style="display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:40;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:14px;min-width:232px;">
+                <div id="ovMonthPop" style="display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:1300;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:14px;min-width:232px;">
                   <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px;margin-bottom:10px;border-bottom:1px solid var(--line);">
                     <button type="button" id="ovMonthPrev" class="ov-month-nav">&lsaquo;</button>
                     <strong id="ovMonthYear"></strong>
@@ -1513,6 +1527,8 @@
                 <div style="font-size:12px;font-weight:600;color:var(--green-700);">Monthly Contribution</div>
                 {% if member_data.membership_status == "Retired" or member_data.member_classification == "Retired" %}
                 <div style="font-size:clamp(20px,2.4vw,26px);font-weight:800;color:var(--green-900);">No obligation</div>
+                {% elif member_data.member_classification == "Non-Teaching" %}
+                <div style="font-size:clamp(20px,2.4vw,26px);font-weight:800;color:var(--green-900);">Aid funds only</div>
                 {% else %}
                 <div style="font-size:clamp(20px,2.4vw,26px);font-weight:800;color:var(--green-900);">₱{{ monthly_dues_amount|floatformat:2|default:"0.00" }}</div>
                 {% endif %}
@@ -1520,13 +1536,19 @@
               <div style="font-size:12.5px;color:var(--muted);text-align:right;max-width:220px;">
                 {% if member_data.membership_status == "Retired" or member_data.member_classification == "Retired" %}
                 Retired members are exempt. Earlier records remain in Monthly Deductions History.
+                {% elif member_data.member_classification == "Non-Teaching" %}
+                Monthly dues are not collected. Aid-fund assessments still apply.
                 {% else %}
                 Deducted monthly from your salary
                 {% endif %}
               </div>
             </div>
             <div class="info-big-note">
+              {% if member_data.member_classification == "Non-Teaching" %}
+              <strong>NOTE:</strong> As a Non-Teaching member, you do not pay monthly dues. You still contribute to Medical Aid and Death Aid fund assessments when the officers set them for the month.
+              {% else %}
               <strong>NOTE:</strong> Your regular contribution is ₱100.00 per month. In some months the amount can change — for example, when a member files a Medical Aid or Death Aid, or in a retiring member's Token Incentive month, it may be lower (like ₱50.00). It depends on the assessment the officers set for that month.
+              {% endif %}
             </div>
           </div>
 
@@ -1694,11 +1716,11 @@
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
               <label style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;">Period</label>
               <div style="position:relative;flex:1;min-width:220px;">
-                <button type="button" id="duePeriodBtn" class="field" style="width:100%;margin-top:0;text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;">
+                <button type="button" id="duePeriodBtn" class="field due-period-btn" style="width:100%;margin-top:0;text-align:left;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;">
                   <span id="duePeriodLabel">Select Year &amp; Month…</span>
                   <span style="color:var(--green-700);font-size:16px;">▾</span>
                 </button>
-                <div id="duePeriodPop" style="display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:40;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:14px;min-width:280px;">
+                <div id="duePeriodPop" class="due-period-pop" style="display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:1300;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:14px;min-width:280px;">
                   <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px;margin-bottom:10px;border-bottom:1px solid var(--line);">
                     <button type="button" id="dueYearPrev" class="ov-month-nav">&lsaquo;</button>
                     <strong id="dueYearLabel"></strong>
@@ -2058,6 +2080,7 @@
     // even if an older cached flag says otherwise.
     window.MEMBER_PUSH_ENABLED = true;
     window.MEMBER_WS_TOKEN = "{{ access_token|escapejs }}";
+    window.MEMBER_CACHE_SCOPE = "{{ member_data.member_id|default:'' }}";
     window.STATIC_ISU_LOGO = "{% static 'img/isu_official.png' %}";
     window.STATIC_CAUFA_LOGO = "{% static 'img/isu_caufa_official.png' %}";
 
@@ -2177,6 +2200,32 @@
         options.method = "GET";
         return apiRequest("GET", url, options);
       }
+      var MEMBER_RECORD_CACHE_TTL_MS = 5 * 60 * 1000;
+      function memberRecordCacheKey(url) {
+        if (!/^(\/api\/member\/(ledger|records\/|fund\/|notifications\/|family\/|sessions\/)|\/api\/(fund-balance|fund-ledger)\/)/.test(url || "")) return "";
+        var scope = window.MEMBER_CACHE_SCOPE || window.location.pathname;
+        return "caufa_member_record_cache:" + scope + ":" + url;
+      }
+      function hasMemberRecordCache(url) {
+        return !!readMemberRecordCache(url);
+      }
+      function readMemberRecordCache(url) {
+        var key = memberRecordCacheKey(url);
+        try {
+          if (!key || !window.sessionStorage) return null;
+          var raw = sessionStorage.getItem(key);
+          var entry = raw ? JSON.parse(raw) : null;
+          if (!entry || !entry.saved_at || Date.now() - entry.saved_at > MEMBER_RECORD_CACHE_TTL_MS) return null;
+          return entry.data;
+        } catch (e) { return null; }
+      }
+      function writeMemberRecordCache(url, data) {
+        var key = memberRecordCacheKey(url);
+        try {
+          if (!key || !window.sessionStorage || !data) return;
+          sessionStorage.setItem(key, JSON.stringify({ saved_at: Date.now(), data: data }));
+        } catch (e) {}
+      }
       function apiPost(url, body, options) {
         options = options || {};
         options.method = "POST";
@@ -2185,6 +2234,15 @@
       }
       function apiGetWithRetry(url, options) {
         options = options || {};
+        var useRecordCache = options.cache !== false;
+        var cachedRecord = useRecordCache ? readMemberRecordCache(url) : null;
+        if (cachedRecord) {
+          var refreshOptions = Object.assign({}, options, { cache: false, key: null });
+          apiGetWithRetry(url, refreshOptions).then(function (fresh) {
+            writeMemberRecordCache(url, fresh);
+          }).catch(function () {});
+          return Promise.resolve(cachedRecord);
+        }
         var attempts = options.attempts || 2;
         var expectedView = options.view || null;
         function attempt(remaining) {
@@ -2208,7 +2266,10 @@
             throw err;
           });
         }
-        return attempt(attempts);
+        return attempt(attempts).then(function (data) {
+          if (useRecordCache) writeMemberRecordCache(url, data);
+          return data;
+        });
       }
       function post(url, body, options) {
         return apiPost(url, body, options);
@@ -2279,7 +2340,7 @@
         ledgerPending = false;
         var refreshBtn = document.getElementById("ledgerRefresh");
         if (refreshBtn) refreshBtn.disabled = false;
-        loadLedger();
+        loadLedger(true);
       }
       function forceReloadNotifications() {
         abortApiRequest("notifications", true);
@@ -2346,6 +2407,26 @@
       /* ---------------- navigation ---------------- */
       var HEADINGS = { overview: "Overview", profile: "My Profile", info: "Info", due: "Due", aid: "Aid", outstanding: "Outstanding", notifications: "Notifications", settings: "Settings", transactions: "Transactions" };
       var activeView = "overview";
+      /* The full-transactions loader lives in the later fund IIFE. Call it
+         through this bridge so opening Transactions (nav, refresh restore, or
+         the Overview "See More…" button) actually loads page 1. A short retry
+         covers the first paint if the saved view is restored before the fund
+         script has finished executing. */
+      function loadTransactionsView(force) {
+        var tries = 0;
+        function attempt() {
+          if (activeView !== "transactions") return;
+          if (typeof window.caufaLoadAllMovements === "function") {
+            try {
+              var pending = window.caufaLoadAllMovements(1, false, !!force);
+              if (pending && typeof pending.catch === "function") pending.catch(function () {});
+            } catch (e) {}
+            return;
+          }
+          if (tries++ < 40) setTimeout(attempt, 50);
+        }
+        attempt();
+      }
       function setView(name) {
         if (!HEADINGS[name]) name = "overview";
         activeView = name;
@@ -2371,7 +2452,7 @@
         if (name === "due") loadDueView();
         if (name === "aid") loadAidView();
         if (name === "outstanding") loadOutstandingView();
-        if (name === "transactions") loadAllMovements();
+        if (name === "transactions") loadTransactionsView(true);
         try { localStorage.setItem("caufa_member_view", name); } catch (e) {}
       }
       document.querySelectorAll(".nav-item").forEach(function (btn) {
@@ -2538,7 +2619,12 @@
 
       var initialView = "overview";
       try { initialView = localStorage.getItem("caufa_member_view") || "overview"; } catch (e) {}
-      setView(HEADINGS[initialView] ? initialView : "overview");
+      // The fund loader lives in a later script block and the Due state is
+      // initialized below this boot section. Defer restoring the saved view
+      // so a refresh on Due or Transactions cannot call either loader early.
+      setTimeout(function () {
+        setView(HEADINGS[initialView] ? initialView : "overview");
+      }, 0);
 
       /* ---------------- overview: monthly deduction summary ----------------
          Month picker opens straight to a year + Jan–Dec grid (no typing):
@@ -2664,7 +2750,7 @@
       function ovLoadSummary() {
         var btn = document.getElementById("ovMonthBtn");
         if (!btn) return;
-        apiGet("/api/member/ledger/").then(function (data) {
+        apiGetWithRetry("/api/member/ledger/", { view: "overview", timeoutMs: 25000, attempts: 2 }).then(function (data) {
           if (!data || !data.ok) return;
           ovMonths = [];
           var seen = {};
@@ -2945,13 +3031,19 @@
       document.getElementById("ledgerPrev").addEventListener("click", function () { if (ledgerPage > 1) { ledgerPage--; renderLedgerRows(); } });
       document.getElementById("ledgerNext").addEventListener("click", function () { ledgerPage++; renderLedgerRows(); });
 
-      function loadLedger() {
+      function loadLedger(force) {
         if (ledgerPending) return ledgerPromise;
         ledgerPending = true;
         var refreshBtn = document.getElementById("ledgerRefresh");
         if (refreshBtn) refreshBtn.disabled = true;
+        var ledgerUrl = "/api/member/ledger/";
+        var showLedgerLoading = force || !hasMemberRecordCache(ledgerUrl);
+        if (showLedgerLoading) {
+          var ledgerBody = document.getElementById("ledgerBody");
+          if (ledgerBody) ledgerBody.innerHTML = '<tr><td colspan="4"><span class="skeleton"></span></td></tr>';
+        }
         try {
-          ledgerPromise = apiGetWithRetry("/api/member/ledger/", { key: "ledger", view: "ledger", timeoutMs: 25000, attempts: 2 }).then(function (data) {
+          ledgerPromise = apiGetWithRetry(ledgerUrl, { key: "ledger", view: "ledger", timeoutMs: 25000, attempts: 2, cache: !force }).then(function (data) {
           ledgerPending = false;
           if (refreshBtn) refreshBtn.disabled = false;
           if (!data.ok) {
@@ -2994,7 +3086,7 @@
         armStallWatchdog("ledger");
         return ledgerPromise;
       }
-      document.getElementById("ledgerRefresh").addEventListener("click", loadLedger);
+      document.getElementById("ledgerRefresh").addEventListener("click", function () { loadLedger(true); });
 
       /* ---------------- due view: per-year drawer accordion ----------------
          One combined Year & Month filter. The year selects which 12 monthly
@@ -3006,6 +3098,28 @@
       var dueSelMonth = null; // 1-12 or null = whole year
       var duePopYear = new Date().getFullYear();
       var dueYearData = null;
+      var dueRequestSerial = 0;
+
+      function bindDueTap(element, handler) {
+        var touchHandled = false;
+        element.addEventListener("pointerup", function (e) {
+          if (e.pointerType !== "touch") return;
+          e.preventDefault();
+          e.stopPropagation();
+          touchHandled = true;
+          handler(e);
+          setTimeout(function () { touchHandled = false; }, 500);
+        });
+        element.addEventListener("click", function (e) {
+          if (touchHandled) {
+            touchHandled = false;
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          handler(e);
+        });
+      }
 
       function dueStatusChip(status) {
         var s = String(status || "No record");
@@ -3034,7 +3148,7 @@
         }).join("");
         grid.innerHTML = html;
         Array.prototype.forEach.call(grid.querySelectorAll("[data-duemonth]"), function (btn) {
-          btn.addEventListener("click", function () {
+          bindDueTap(btn, function () {
             var val = btn.getAttribute("data-duemonth");
             dueSelYear = duePopYear;
             dueSelMonth = (val === "all") ? null : Number(val);
@@ -3159,19 +3273,28 @@
           renderDueAccordion(dueYearData);
           return;
         }
-        if (acc) {
+        var dueUrl = "/api/member/records/due-year/?year=" + encodeURIComponent(dueSelYear);
+        var requestSerial = ++dueRequestSerial;
+        var cachedDue = readMemberRecordCache(dueUrl);
+        var hasCachedDue = !!(cachedDue && cachedDue.ok && cachedDue.months);
+        if (hasCachedDue) {
+          dueYearCache[dueSelYear] = cachedDue;
+          dueYearData = cachedDue;
+          renderDueYearSummary(cachedDue);
+          renderDueAccordion(cachedDue);
+        } else if (acc) {
           acc.style.display = "none";
           acc.innerHTML = "";
+          if (empty) { empty.style.display = "block"; empty.textContent = "Loading " + dueSelYear + "…"; }
         }
-        if (empty) { empty.style.display = "block"; empty.textContent = "Loading " + dueSelYear + "…"; }
         var printBtn = document.getElementById("duePrintBtn");
-        if (printBtn) printBtn.style.display = "none";
+        if (printBtn && !hasCachedDue) printBtn.style.display = "none";
         var summary = document.getElementById("dueYearSummary");
-        if (summary) summary.style.display = "none";
-        apiGetWithRetry("/api/member/records/due-year/?year=" + encodeURIComponent(dueSelYear), { key: "due", view: "due", timeoutMs: 25000, attempts: 2 }).then(function (data) {
-          if (activeView !== "due") return;
+        if (summary && !hasCachedDue) summary.style.display = "none";
+        apiGetWithRetry(dueUrl, { key: "due", view: "due", timeoutMs: 25000, attempts: 2, cache: !force }).then(function (data) {
+          if (activeView !== "due" || requestSerial !== dueRequestSerial) return;
           if (!data || !data.ok || !data.months) {
-            if (empty) { empty.style.display = "block"; empty.textContent = "Could not load dues for " + dueSelYear + "."; }
+            if (!hasCachedDue && empty) { empty.style.display = "block"; empty.textContent = "Could not load dues for " + dueSelYear + "."; }
             return;
           }
           dueYearCache[dueSelYear] = data;
@@ -3179,9 +3302,15 @@
           renderDueYearSummary(data);
           renderDueAccordion(data);
         }).catch(function (err) {
+          if (requestSerial !== dueRequestSerial || hasCachedDue) return;
           if (handleApiAuthError(err)) return;
           if (err && err.userAborted) return;
-          if (empty) { empty.style.display = "block"; empty.textContent = "Could not load dues. Check your connection and try again."; }
+          if (empty) {
+            empty.style.display = "block";
+            empty.innerHTML = "Could not load dues. <button type=\"button\" class=\"filter-tab\" id=\"dueRetry\">Retry</button>";
+            var retry = document.getElementById("dueRetry");
+            if (retry) retry.addEventListener("click", function () { loadDueView(true); });
+          }
         });
       }
       /* ---------------- due print options (year / month / due-aid filter) ---------------- */
@@ -3383,7 +3512,7 @@
         var btn = document.getElementById("duePeriodBtn");
         if (btn && !btn.dataset.bound) {
           btn.dataset.bound = "1";
-          btn.addEventListener("click", function (e) {
+          bindDueTap(btn, function (e) {
             e.stopPropagation();
             var pop = document.getElementById("duePeriodPop");
             if (pop && pop.style.display === "block") closeDuePop();
@@ -3445,8 +3574,9 @@
       function loadAidView() {
         var body = document.getElementById("aidBody");
         if (!body) return;
-        body.innerHTML = '<tr><td colspan="7"><div class="empty-state"><span class="skeleton"></span></div></td></tr>';
-        apiGetWithRetry("/api/member/records/contributions/", { key: "aid", view: "aid", timeoutMs: 20000, attempts: 2 }).then(function (data) {
+        var aidUrl = "/api/member/records/contributions/";
+        if (!hasMemberRecordCache(aidUrl)) body.innerHTML = '<tr><td colspan="7"><div class="empty-state"><span class="skeleton"></span></div></td></tr>';
+        apiGetWithRetry(aidUrl, { key: "aid", view: "aid", timeoutMs: 20000, attempts: 2 }).then(function (data) {
           if (activeView !== "aid") return;
           if (!data || !data.ok || !data.items) {
             body.innerHTML = '<tr><td colspan="7"><div class="empty-state">Could not load aid contributions.</div></td></tr>';
@@ -3503,10 +3633,12 @@
       /* ---------------- outstanding view ---------------- */
       function loadOutstandingView() {        var body = document.getElementById("outstandingBody");
         if (!body) return;
-        body.innerHTML = '<tr><td colspan="5"><div class="empty-state"><span class="skeleton"></span></div></td></tr>';
+        var outDueUrl = "/api/member/records/dues-matrix/?months=60";
+        var outAidUrl = "/api/member/records/contributions/";
+        if (!hasMemberRecordCache(outDueUrl) || !hasMemberRecordCache(outAidUrl)) body.innerHTML = '<tr><td colspan="5"><div class="empty-state"><span class="skeleton"></span></div></td></tr>';
         Promise.all([
-          apiGetWithRetry("/api/member/records/dues-matrix/?months=60", { key: "outdue", view: "outstanding", timeoutMs: 20000, attempts: 2 }),
-          apiGetWithRetry("/api/member/records/contributions/", { key: "outaid", view: "outstanding", timeoutMs: 20000, attempts: 2 })
+          apiGetWithRetry(outDueUrl, { key: "outdue", view: "outstanding", timeoutMs: 20000, attempts: 2 }),
+          apiGetWithRetry(outAidUrl, { key: "outaid", view: "outstanding", timeoutMs: 20000, attempts: 2 })
         ]).then(function (results) {
           if (activeView !== "outstanding") return;
           var dueData = results[0] || { ok: false };
@@ -4010,8 +4142,9 @@
       }
       function loadFamilyList() {
         var body = document.getElementById("familyBody");
-        if (body) body.innerHTML = '<tr><td colspan="4"><div class="empty-state"><span class="skeleton"></span></div></td></tr>';
-        apiGetWithRetry("/api/member/family/list/", { key: "family", view: "profile", timeoutMs: 20000, attempts: 2 }).then(function (data) {
+        var familyUrl = "/api/member/family/list/";
+        if (body && !hasMemberRecordCache(familyUrl)) body.innerHTML = '<tr><td colspan="4"><div class="empty-state"><span class="skeleton"></span></div></td></tr>';
+        apiGetWithRetry(familyUrl, { key: "family", view: "profile", timeoutMs: 20000, attempts: 2 }).then(function (data) {
           if (activeView !== "profile") return;
           if (!data || !data.ok) {
             if (body) body.innerHTML = '<tr><td colspan="4"><div class="empty-state">Could not load family list.</div></td></tr>';
@@ -4089,9 +4222,10 @@
         notifPending = true;
         var list = document.getElementById("notifList");
         if (!list) { notifPending = false; return null; }
-        list.innerHTML = '<div class="empty-state"><span class="skeleton"></span></div>';
+        var notifUrl = "/api/member/notifications/?filter=" + encodeURIComponent(notifState.filter) + "&page=" + notifState.page + "&page_size=4";
+        if (!hasMemberRecordCache(notifUrl)) list.innerHTML = '<div class="empty-state"><span class="skeleton"></span></div>';
 
-        notifPromise = apiGetWithRetry("/api/member/notifications/?filter=" + encodeURIComponent(notifState.filter) + "&page=" + notifState.page + "&page_size=4", { key: "notifications", view: "notifications", timeoutMs: 20000, attempts: 2 })
+        notifPromise = apiGetWithRetry(notifUrl, { key: "notifications", view: "notifications", timeoutMs: 20000, attempts: 2 })
           .then(function (data) {
             if (activeView !== "notifications") {
               notifPending = false;
@@ -4995,15 +5129,43 @@
         manual_adjustment: "Adjustment"
       };
 
-      async function getJSON(url) {
+      var FUND_RECORD_CACHE_TTL_MS = 5 * 60 * 1000;
+      function fundRecordCacheKey(url) {
+        return "caufa_member_fund_cache:" + (window.MEMBER_CACHE_SCOPE || window.location.pathname) + ":" + url;
+      }
+      function readFundRecordCache(url) {
+        try {
+          if (!window.sessionStorage) return null;
+          var raw = sessionStorage.getItem(fundRecordCacheKey(url));
+          var entry = raw ? JSON.parse(raw) : null;
+          if (!entry || !entry.saved_at || Date.now() - entry.saved_at > FUND_RECORD_CACHE_TTL_MS) return null;
+          return entry.data;
+        } catch (e) { return null; }
+      }
+      function writeFundRecordCache(url, data) {
+        try {
+          if (!window.sessionStorage || !data) return;
+          sessionStorage.setItem(fundRecordCacheKey(url), JSON.stringify({ saved_at: Date.now(), data: data }));
+        } catch (e) {}
+      }
+      async function getJSON(url, options) {
+        options = options || {};
+        var cached = options.cache !== false ? readFundRecordCache(url) : null;
+        if (cached) {
+          getJSON(url, { cache: false }).then(writeFundRecordCache.bind(null, url)).catch(function () {});
+          return cached;
+        }
         // Bounded: a stalled endpoint degrades to its empty-state instead of
         // hanging this fan-out (and every card behind it) forever.
         const ctrl = ("AbortController" in window) ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 20000) : null;
+        var timeoutMs = options.timeoutMs || 20000;
+        const timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
         try {
           const res = await fetch(url, { credentials: "same-origin", signal: ctrl ? ctrl.signal : undefined });
           if (!res.ok) return null;
-          return await res.json();
+          var data = await res.json();
+          writeFundRecordCache(url, data);
+          return data;
         } catch (e) {
           return null;
         } finally {
@@ -5023,10 +5185,10 @@
         // behind the others. Each resolves independently (a failure yields
         // null and its own empty-state below).
         const [balance, ledger, summary, moves] = await Promise.all([
-          getJSON("/api/fund-balance/").catch(function () { return null; }),
-          getJSON("/api/fund-ledger/?page=1&per_page=10").catch(function () { return null; }),
-          getJSON("/api/member/fund/summary/").catch(function () { return null; }),
-          getJSON("/api/member/fund/movements/").catch(function () { return null; }),
+          getJSON("/api/fund-balance/", { cache: !force }).catch(function () { return null; }),
+          getJSON("/api/fund-ledger/?page=1&per_page=10", { cache: !force }).catch(function () { return null; }),
+          getJSON("/api/member/fund/summary/", { cache: !force }).catch(function () { return null; }),
+          getJSON("/api/member/fund/movements/", { cache: !force }).catch(function () { return null; }),
         ]);
 
         // /api/fund-balance/ returns lifetime total_in / total_out alongside
@@ -5144,34 +5306,18 @@
           });
         });
       }
-      async function loadAllMovements(page, scrollTop) {
+      function paintAllMovements(data, scrollTop) {
         var list = document.getElementById("fmAllList");
-        if (!list) return;
-        fmAllPage = Math.max(1, page || fmAllPage);
-        list.innerHTML = '<div class="empty-state">Loading all fund activity…</div>';
-        var data = await getJSON("/api/member/fund/movements/?limit=" + FM_ALL_PAGE_SIZE +
-          "&offset=" + ((fmAllPage - 1) * FM_ALL_PAGE_SIZE));
+        if (!list || !data) return;
         var countEl = document.getElementById("fmAllCount");
-        if (!data || !data.ok || !(data.movements || []).length) {
-          if (fmAllPage > 1) {
-            fmAllPage = 1;
-            loadAllMovements(1, false);
-            return;
-          }
-          list.innerHTML = '<div class="empty-state">No fund activity yet.</div>';
-          if (countEl) countEl.textContent = "Every fund movement, newest first. Tap a row for the breakdown.";
-          var pager = document.getElementById("fmAllPager");
-          if (pager) pager.innerHTML = "";
-          return;
-        }
-        var total = Math.max(data.total || 0, data.movements.length);
+        var total = Math.max(data.total || 0, (data.movements || []).length);
         fmAllTotalPages = Math.max(1, Math.ceil(total / FM_ALL_PAGE_SIZE));
         if (fmAllPage > fmAllTotalPages) {
           fmAllPage = fmAllTotalPages;
           loadAllMovements(fmAllPage, false);
           return;
         }
-        list.innerHTML = data.movements.map(movementRowHTML).join("");
+        list.innerHTML = (data.movements || []).map(movementRowHTML).join("");
         bindMovementRows(list);
         if (countEl) countEl.textContent = "Page " + fmAllPage + " of " + fmAllTotalPages +
           " · " + total + " movement(s), newest first. Tap a row for the breakdown.";
@@ -5180,6 +5326,62 @@
           var sec = document.getElementById("view-transactions");
           if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: "smooth", block: "start" });
         }
+      }
+      function paintAllMovementsError() {
+        var list = document.getElementById("fmAllList");
+        if (!list) return;
+        var countEl = document.getElementById("fmAllCount");
+        list.innerHTML = '<div class="empty-state">Could not load fund activity. <button type="button" class="filter-tab" id="fmAllRetry">Retry</button></div>';
+        if (countEl) countEl.textContent = "Every fund movement, newest first. Tap a row for the breakdown.";
+        var pager = document.getElementById("fmAllPager");
+        if (pager) pager.innerHTML = "";
+        var retry = document.getElementById("fmAllRetry");
+        if (retry) retry.addEventListener("click", function () { loadAllMovements(fmAllPage, false, true); });
+      }
+      async function loadAllMovements(page, scrollTop, force) {
+        var list = document.getElementById("fmAllList");
+        if (!list) return;
+        fmAllPage = Math.max(1, page || fmAllPage);
+        var movementsUrl = "/api/member/fund/movements/?limit=" + FM_ALL_PAGE_SIZE +
+          "&offset=" + ((fmAllPage - 1) * FM_ALL_PAGE_SIZE);
+        var cachedMovements = readFundRecordCache(movementsUrl);
+        var hasCached = !!(cachedMovements && cachedMovements.ok && (cachedMovements.movements || []).length);
+        // Show cached rows immediately (if any) while the fresh copy loads,
+        // so revisiting Transactions never regresses to a bare loading line.
+        if (hasCached) paintAllMovements(cachedMovements, false);
+        else list.innerHTML = '<div class="empty-state">Loading all fund activity…</div>';
+        var data = null;
+        try {
+          data = await getJSON(movementsUrl, { cache: false, timeoutMs: 60000 });
+        } catch (e) {
+          data = null;
+        }
+        var reachable = !!(data && data.ok);
+        if (!reachable) {
+          if (hasCached) return; // keep the cached rows instead of blanking them
+          if (fmAllPage > 1) {
+            fmAllPage = 1;
+            loadAllMovements(1, false);
+            return;
+          }
+          paintAllMovementsError();
+          return;
+        }
+        if (!(data.movements || []).length) {
+          if (fmAllPage > 1) {
+            fmAllPage = 1;
+            loadAllMovements(1, false);
+            return;
+          }
+          list.innerHTML = '<div class="empty-state">No fund activity yet.</div>';
+          var countEl = document.getElementById("fmAllCount");
+          if (countEl) countEl.textContent = "Every fund movement, newest first. Tap a row for the breakdown.";
+          var pager = document.getElementById("fmAllPager");
+          if (pager) pager.innerHTML = "";
+          return;
+        }
+        writeFundRecordCache(movementsUrl, data);
+        paintAllMovements(data, scrollTop);
       }
       function fmKV(k, v) {
         return '<div class="fm-kv"><span>' + esc(k) + '</span><strong>' + v + '</strong></div>';
@@ -5293,7 +5495,15 @@
       const fmRefreshBtn = document.getElementById("fmRefresh");
       if (fmRefreshBtn) fmRefreshBtn.addEventListener("click", function () { loadFund(true); });
       const fmAllRefreshBtn = document.getElementById("fmAllRefresh");
-      if (fmAllRefreshBtn) fmAllRefreshBtn.addEventListener("click", function () { loadAllMovements(fmAllPage, false); });
+      if (fmAllRefreshBtn) fmAllRefreshBtn.addEventListener("click", function () { loadAllMovements(fmAllPage, false, true); });
+
+      // Bridge for the main navigation script, whose setView() runs in an
+      // earlier IIFE and cannot see this scope. Opening Transactions (nav,
+      // "See More…", or a reload restored onto the view) calls this to load
+      // page 1 immediately.
+      window.caufaLoadAllMovements = function (page, scrollTop, force) {
+        return loadAllMovements(page, scrollTop, force);
+      };
     })();
   </script>
   <script defer src="{% static 'js/push-init.js' %}?v=20260921push3"></script>
@@ -5370,7 +5580,7 @@
   <!-- CAUFA Zero Trust: screen lock, badge, hard-check interception -->
   <link rel="stylesheet" href="{% static 'css/zt_badge.css' %}?v=20261008zt9" />
   <script>window.CAUFA_WARN_AUDIO_URL = "{% static 'audio/friendlyAlarm/loopAlarm.mp3' %}";</script>
-  <script src="{% static 'js/shared/zero_trust.js' %}?v=20261015zt15"></script>
+  <script src="{% static 'js/shared/zero_trust.js' %}?v=20261026otp9"></script>
   {% include "website/shared/zt_badge.html" %}
   {% include "website/shared/feedback_card.html" %}
   {% include "website/partials/_login_sound.html" %}

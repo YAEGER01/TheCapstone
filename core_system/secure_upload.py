@@ -141,45 +141,65 @@ def verify_image_bytes(data: bytes, ext: str) -> None:
         )
 
 
-def find_duplicate_upload(content_sha256: str, norm_sha256: str = "") -> str:
-    """Return human-readable duplicate location, or '' if unique.
+def find_duplicate_upload(content_sha256: str, norm_sha256: str = "") -> tuple[str, str]:
+    """Return (location, kind) of an existing duplicate, or ('', '') if unique.
 
-    Checks every table that stores an upload hash so the same bytes cannot
-    be archived twice under a different name.
+    kind is 'exact' for identical bytes or 'normalized' for a visually
+    identical image (re-saved with different bytes/metadata).
+
+    Checks the central UploadFingerprint registry first, then every legacy
+    table that stores an upload hash so the same bytes cannot be archived
+    twice under a different name.
     """
     try:
         from core_system.models import (
-            Document, FinancialDocumentArchive, SupportingProof,
-            TransactionVerification,
+            Document, FinancialDocumentArchive, MonthlyAssessmentDocument,
+            SupportingProof, TransactionVerification, UploadFingerprint,
         )
     except Exception:
-        return ""
+        return "", ""
     try:
         if content_sha256:
+            # Fast path: central fingerprint registry (exact bytes).
+            if UploadFingerprint.objects.filter(content_sha256=content_sha256).exists():
+                return "UploadFingerprint", "exact"
+            # Legacy exact-hash tables.
             if FinancialDocumentArchive.objects.filter(file_hash=content_sha256).exists():
-                return "FinancialDocumentArchive"
+                return "FinancialDocumentArchive", "exact"
             try:
                 if SupportingProof.objects.filter(file_sha256=content_sha256).exists():
-                    return "SupportingProof"
+                    return "SupportingProof", "exact"
             except Exception:
                 pass
             if TransactionVerification.objects.filter(
                 evidence_file_hash=content_sha256
             ).exists():
-                return "TransactionVerification evidence"
+                return "TransactionVerification evidence", "exact"
             try:
                 if Document.objects.filter(content_sha256=content_sha256).exists():
-                    return "Document repository"
+                    return "Document repository", "exact"
+            except Exception:
+                pass
+            try:
+                if MonthlyAssessmentDocument.objects.filter(content_sha256=content_sha256).exists():
+                    return "MonthlyAssessmentDocument", "exact"
             except Exception:
                 pass
         if norm_sha256:
-            # Normalized image duplicates stored via Document.content_sha256
-            # with "imgnorm:" prefix are intentionally NOT matched here by raw
-            # equality; callers compare norm hashes within image flows.
-            pass
+            # Normalized image match: visually identical image, different bytes.
+            try:
+                if UploadFingerprint.objects.filter(norm_sha256=norm_sha256).exists():
+                    return "UploadFingerprint", "normalized"
+            except Exception:
+                pass
+            try:
+                if MonthlyAssessmentDocument.objects.filter(norm_sha256=norm_sha256).exists():
+                    return "MonthlyAssessmentDocument", "normalized"
+            except Exception:
+                pass
     except Exception:
-        return ""
-    return ""
+        return "", ""
+    return "", ""
 
 
 def validate_and_store(
@@ -247,42 +267,41 @@ def validate_and_store(
     content_sha256 = hashlib.sha256(data).hexdigest()
 
     if check_duplicate:
-        # Exact-byte duplicate anywhere.
-        dup = find_duplicate_upload(content_sha256)
-        if dup:
+        # Exact-byte or visually identical duplicate anywhere.
+        dup_location, dup_kind = find_duplicate_upload(content_sha256, norm_sha)
+        if dup_location:
+            if dup_kind == "normalized":
+                raise SecureUploadError(
+                    "Duplicate image: identical or visually identical image already exists "
+                    f"in {dup_location} (matched by image content, not filename). "
+                    "Re-upload blocked.",
+                    status=409,
+                )
             raise SecureUploadError(
-                f"Duplicate file: identical content already exists in {dup} "
+                f"Duplicate file: identical content already exists in {dup_location} "
                 "(same file hash). Re-upload blocked.",
                 status=409,
             )
-        # Same-image-different-bytes duplicate (re-saved / metadata changed).
-        if norm_sha:
-            try:
-                from core_system.models import FinancialDocumentArchive
-
-                # Compare against previously stored normalized hashes kept in
-                # the file_hash column with the "imgnorm:" scheme is NOT done
-                # implicitly; instead compare raw-image norms held in memory
-                # of recent archives is expensive. Primary guard: exact bytes.
-                # Secondary guard: same normalized hash stored on Document.
-                from core_system.models import Document
-
-                if Document.objects.filter(content_sha256="imgnorm:" + norm_sha).exists():
-                    raise SecureUploadError(
-                        "Duplicate image: visually identical image already exists "
-                        "in the Document repository (matched by image content, "
-                        "not filename). Re-upload blocked.",
-                        status=409,
-                    )
-            except SecureUploadError:
-                raise
-            except Exception:
-                pass
 
     stored_name = sanitize_storage_name(safe_base, ext)
     date_prefix = timezone.now().strftime("%Y%m%d")
     rel_path = f"{subdir.strip('/')}/{date_prefix}_{stored_name}"
     saved = default_storage.save(rel_path, ContentFile(data))
+
+    # Register the fingerprint so future uploads of the same bytes / image are
+    # blocked at the registry level before any record commits. get_or_create
+    # keeps this idempotent: a concurrent double-store of the same bytes simply
+    # reuses the existing row instead of raising an IntegrityError.
+    from core_system.models import UploadFingerprint
+
+    UploadFingerprint.objects.get_or_create(
+        content_sha256=content_sha256,
+        defaults={
+            "norm_sha256": norm_sha or None,
+            "stored_path": rel_path,
+            "source": subdir,
+        },
+    )
 
     try:
         uploaded_file.seek(0)

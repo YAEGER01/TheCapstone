@@ -1895,7 +1895,10 @@ def zero_trust_verify(request: HttpRequest) -> HttpResponse:
     session.save(update_fields=["last_activity_at"])
 
     if not otp_input:
-        return JsonResponse({"ok": False, "error": "Enter the 6-digit code from your email."}, status=400)
+        return JsonResponse({
+            "ok": False,
+            "error": "Enter the 6-digit code, authenticator code, or a saved backup code.",
+        }, status=400)
 
     # Accept every login-grade method: email/push TOTP, authenticator app,
     # or a single-use backup code — a Gmail outage must not wedge a live
@@ -2072,7 +2075,7 @@ def zt_unlock(request: HttpRequest) -> HttpResponse:
                 "ok": False,
                 "otp_required": True,
                 "reasons": requirements["reasons"],
-                "error": "Enter the 6-digit code sent to your email to unlock.",
+                "error": "Enter the 6-digit code sent to your email, an authenticator code, or a saved backup code.",
             }, status=403)
         # Same login-grade methods as everywhere else: email/push TOTP,
         # authenticator app, or a burning backup code.
@@ -2311,6 +2314,9 @@ def _queue_new_device_alert(request: HttpRequest, officer, new_session) -> None:
             message=f"New sign-in detected from {device[:80]} (IP {ip}) at {when}. Previous sessions were signed out. If this wasn't you, change your password immediately.",
             category="general",
             url="/",
+            # The branded zt_new_login email is queued above; suppress the
+            # notification service's second (duplicate) email.
+            send_email=False,
         )
 
         _record_audit_trail(
@@ -2362,6 +2368,9 @@ def _queue_network_change_alert(request: HttpRequest, officer, details: dict) ->
                 message=f"Security check: we detected a change in {what}. Your screen is locked — confirm with your password. If this wasn't you, change your password immediately.",
                 category="general",
                 url="/",
+                # The branded network-change email is queued above; avoid a
+                # duplicate notification email.
+                send_email=False,
             )
         except Exception:
             pass

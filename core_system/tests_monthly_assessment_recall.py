@@ -139,10 +139,9 @@ class PresidentRecallAssessmentTests(TestCase):
         self.assertTrue(response.json()["ok"])
         self.assertFalse(MonthlyAssessmentDocument.objects.filter(pk=doc.document_id_PK).exists())
 
-    def test_delete_document_from_submitted_still_allowed(self):
-        # Attachments stay manageable after submit (a wrong scan can be
-        # fixed); only the money breakdown locks. Matches the legacy
-        # AssessmentDocumentUploadTests behavior.
+    def test_delete_document_from_submitted_is_blocked(self):
+        # Once a month is submitted, its attachments are evidence. The
+        # President must recall it to draft before removing a file.
         officer = self._login()
         assessment = self._make_assessment(officer, MonthlyAssessment.STATUS_PENDING_TREASURER)
         doc = self._make_document(assessment, officer)
@@ -151,9 +150,33 @@ class PresidentRecallAssessmentTests(TestCase):
             reverse("president_delete_assessment_document", kwargs={"document_id": doc.document_id_PK})
         )
 
-        self.assertEqual(response.status_code, 200, response.content[:500])
-        self.assertTrue(response.json()["ok"])
-        self.assertFalse(MonthlyAssessmentDocument.objects.filter(pk=doc.document_id_PK).exists())
+        self.assertEqual(response.status_code, 409, response.content[:500])
+        self.assertFalse(response.json()["ok"])
+        self.assertTrue(MonthlyAssessmentDocument.objects.filter(pk=doc.document_id_PK).exists())
+
+    def test_delete_document_from_final_approved_is_blocked(self):
+        officer = self._login()
+        assessment = self._make_assessment(officer, MonthlyAssessment.STATUS_FINAL_APPROVED)
+        doc = self._make_document(assessment, officer)
+
+        response = self.client.post(
+            reverse("president_delete_assessment_document", kwargs={"document_id": doc.document_id_PK})
+        )
+
+        self.assertEqual(response.status_code, 409, response.content[:500])
+        self.assertTrue(MonthlyAssessmentDocument.objects.filter(pk=doc.document_id_PK).exists())
+
+    def test_upload_document_to_final_approved_is_blocked(self):
+        officer = self._login()
+        assessment = self._make_assessment(officer, MonthlyAssessment.STATUS_FINAL_APPROVED)
+
+        response = self.client.post(
+            reverse("president_upload_assessment_documents", kwargs={"assessment_id": assessment.assessment_id_PK}),
+            {"request_letter": SimpleUploadedFile("letter.png", b"\x89PNG\r\n\x1a\n", content_type="image/png")},
+        )
+
+        self.assertEqual(response.status_code, 409, response.content[:500])
+        self.assertFalse(MonthlyAssessmentDocument.objects.filter(assessment_id_FK=assessment).exists())
 
 
 class TreasurerDeductionMembersTests(TestCase):

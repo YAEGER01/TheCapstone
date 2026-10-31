@@ -46,5 +46,5 @@ class DashboardSidebarRenderTests(TestCase):
                     "%s -> %s" % (url_name, response.status_code),
                 )
                 body = response.content.decode("utf-8", "replace")
-                self.assertIn("sidebar_peek.js", body)
+                self.assertIn("sidebar_peek", body)
                 officer.delete()

@@ -167,7 +167,7 @@
         <div id="pinForgotPanel" style="display:none;">
             <p><strong>Forgot PIN — step 1:</strong> enter a code from your email, authenticator app, or a backup code.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <input class="sec-input" id="pinResetCode" maxlength="12" placeholder="Verification code" style="max-width:200px;text-align:center;" />
+              <input class="sec-input" id="pinResetCode" type="text" inputmode="text" autocomplete="one-time-code" maxlength="9" placeholder="000000 or ####-####" style="max-width:200px;text-align:center;" />
               <button class="btn-sec ghost" type="button" id="pinSendCodeBtn">Send email code</button>
               <button class="btn-sec primary" type="button" id="pinVerifyCodeBtn">Verify code</button>
             </div>

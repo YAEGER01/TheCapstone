@@ -19,6 +19,7 @@ from core_system.models import (
     MonthlyAssessment,
     OfficerUser,
 )
+from core_system.officer_pin import setup_action_pin
 from core_system.tests import _create_zt_verified_session, deposit_monthly_batch
 
 
@@ -56,6 +57,7 @@ class MonthlyDeductionLedgerTests(TestCase):
             role=role,
             account_status="Active",
         )
+        setup_action_pin(officer=officer, pin="5793")
         session, token = _create_zt_verified_session(officer)
         test_session = self.client.session
         test_session["access_token"] = token
@@ -64,9 +66,17 @@ class MonthlyDeductionLedgerTests(TestCase):
         test_session.save()
         return officer
 
+    def _post(self, url, payload, **kwargs):
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        if isinstance(payload, dict):
+            payload.setdefault("action_pin", "5793")
+        kwargs.setdefault("content_type", "application/json")
+        return self.client.post(url, json.dumps(payload), **kwargs)
+
     def _approve_full_workflow(self, amounts):
         self._login("President", "setup")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/monthly-assessment/save/",
             json.dumps(self.assessment_payload),
             content_type="application/json",
@@ -75,7 +85,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         assessment_id = response.json()["assessment"]["assessment_id"]
 
         self._login("Treasurer", "record")
-        response = self.client.post(
+        response =         self._post(
             "/api/treasurer/deductions/record/",
             json.dumps({
                 "assessment_id": assessment_id,
@@ -87,10 +97,10 @@ class MonthlyDeductionLedgerTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200, response.content)
-        deposit_monthly_batch(self.client, assessment_id)
+        deposit_monthly_batch(self.client, assessment_id, action_pin="5793")
 
         self._login("Auditor", "verify")
-        response = self.client.post(
+        response =         self._post(
             "/api/auditor/deductions/verify/",
             json.dumps({"assessment_id": assessment_id, "action": "approve", "notes": "ok"}),
             content_type="application/json",
@@ -98,7 +108,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
 
         self._login("President", "final")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/deductions/approve/",
             json.dumps({"assessment_id": assessment_id, "action": "approve", "notes": "Approved."}),
             content_type="application/json",
@@ -136,7 +146,7 @@ class MonthlyDeductionLedgerTests(TestCase):
 
         # Re-approving is blocked by status — and could never double-post.
         self._login("President", "final2")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/deductions/approve/",
             json.dumps({"assessment_id": assessment_id, "action": "approve"}),
             content_type="application/json",
@@ -155,7 +165,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         the balance carries into the next month's prior.
         """
         self._login("President", "setup")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/monthly-assessment/save/",
             json.dumps(self.assessment_payload),
             content_type="application/json",
@@ -165,7 +175,7 @@ class MonthlyDeductionLedgerTests(TestCase):
 
         excluded_id = self.members[2].member_id_PK
         self._login("Treasurer", "record")
-        response = self.client.post(
+        response =         self._post(
             "/api/treasurer/deductions/record/",
             json.dumps({
                 "assessment_id": assessment_id,
@@ -189,12 +199,12 @@ class MonthlyDeductionLedgerTests(TestCase):
         self.assertEqual(float(excluded_row.actual_deduction), 0.0)
         self.assertEqual(float(excluded_row.standard_assessment), 300.0)
         self.assertEqual(float(excluded_row.outstanding_balance), 300.0)
-        deposit_monthly_batch(self.client, assessment_id)
+        deposit_monthly_batch(self.client, assessment_id, action_pin="5793")
 
         # Overlap between recorded and excluded is rejected (fresh month so
         # the assessment is still recordable).
         self._login("President", "setup2")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/monthly-assessment/save/",
             json.dumps({"month": "2026-11", "items": self.assessment_payload["items"]}),
             content_type="application/json",
@@ -202,7 +212,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         october_check_id = response.json()["assessment"]["assessment_id"]
         self._login("Treasurer", "record2")
-        response = self.client.post(
+        response =         self._post(
             "/api/treasurer/deductions/record/",
             json.dumps({
                 "assessment_id": october_check_id,
@@ -231,21 +241,21 @@ class MonthlyDeductionLedgerTests(TestCase):
         self.assertTrue(detail[excluded_id]["is_excluded"])
 
         # Full approval, then the excluded balance carries as next month prior.
-        response = self.client.post(
+        response =         self._post(
             "/api/auditor/deductions/verify/",
             json.dumps({"assessment_id": assessment_id, "action": "approve", "notes": "ok"}),
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200, response.content)
         self._login("President", "final")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/deductions/approve/",
             json.dumps({"assessment_id": assessment_id, "action": "approve", "notes": "Approved."}),
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200, response.content)
 
-        response = self.client.post(
+        response =         self._post(
             "/api/president/monthly-assessment/save/",
             json.dumps({"month": "2026-10", "items": self.assessment_payload["items"]}),
             content_type="application/json",
@@ -266,7 +276,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         fix and resubmit.
         """
         self._login("President", "setup")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/monthly-assessment/save/",
             json.dumps(self.assessment_payload),
             content_type="application/json",
@@ -282,16 +292,16 @@ class MonthlyDeductionLedgerTests(TestCase):
             ],
         }
         self._login("Treasurer", "record")
-        response = self.client.post(
+        response =         self._post(
             "/api/treasurer/deductions/record/",
             json.dumps(members_payload),
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200, response.content)
-        deposit_monthly_batch(self.client, assessment_id)
+        deposit_monthly_batch(self.client, assessment_id, action_pin="5793")
 
         self._login("Auditor", "verify")
-        response = self.client.post(
+        response =         self._post(
             "/api/auditor/deductions/verify/",
             json.dumps({"assessment_id": assessment_id, "action": "approve", "notes": "ok"}),
             content_type="application/json",
@@ -299,7 +309,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
 
         self._login("President", "return")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/deductions/approve/",
             json.dumps({"assessment_id": assessment_id, "action": "return", "notes": "Fix amounts."}),
             content_type="application/json",
@@ -308,7 +318,7 @@ class MonthlyDeductionLedgerTests(TestCase):
 
         # The returned month records again (rows are replaced, not duplicated).
         self._login("Treasurer", "rerecord")
-        response = self.client.post(
+        response =         self._post(
             "/api/treasurer/deductions/record/",
             json.dumps(members_payload),
             content_type="application/json",
@@ -320,7 +330,7 @@ class MonthlyDeductionLedgerTests(TestCase):
 
     def test_president_return_resets_member_rows_to_pending(self):
         self._login("President", "setup")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/monthly-assessment/save/",
             json.dumps(self.assessment_payload),
             content_type="application/json",
@@ -329,7 +339,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         assessment_id = response.json()["assessment"]["assessment_id"]
 
         self._login("Treasurer", "record")
-        response = self.client.post(
+        response =         self._post(
             "/api/treasurer/deductions/record/",
             json.dumps({
                 "assessment_id": assessment_id,
@@ -341,10 +351,10 @@ class MonthlyDeductionLedgerTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200, response.content)
-        deposit_monthly_batch(self.client, assessment_id)
+        deposit_monthly_batch(self.client, assessment_id, action_pin="5793")
 
         self._login("Auditor", "verify")
-        response = self.client.post(
+        response =         self._post(
             "/api/auditor/deductions/verify/",
             json.dumps({"assessment_id": assessment_id, "action": "approve", "notes": "ok"}),
             content_type="application/json",
@@ -352,7 +362,7 @@ class MonthlyDeductionLedgerTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
 
         self._login("President", "return")
-        response = self.client.post(
+        response =         self._post(
             "/api/president/deductions/approve/",
             json.dumps({"assessment_id": assessment_id, "action": "return", "notes": "Fix this."}),
             content_type="application/json",

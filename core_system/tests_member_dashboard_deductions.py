@@ -21,6 +21,7 @@ from core_system.models import (
     Notification,
     OfficerUser,
 )
+from core_system.officer_pin import setup_action_pin
 from core_system.tests import _create_zt_verified_session, deposit_monthly_batch
 
 
@@ -59,6 +60,7 @@ class MemberDashboardDeductionTests(TestCase):
             role=role,
             account_status="Active",
         )
+        setup_action_pin(officer=officer, pin="5793")
         session, token = _create_zt_verified_session(officer)
         test_session = self.client.session
         test_session["access_token"] = token
@@ -68,6 +70,8 @@ class MemberDashboardDeductionTests(TestCase):
         return officer
 
     def _post(self, url, payload):
+        if isinstance(payload, dict):
+            payload.setdefault("action_pin", "5793")
         response = self.client.post(
             url,
             json.dumps(payload),
@@ -105,7 +109,7 @@ class MemberDashboardDeductionTests(TestCase):
                 ],
             },
         )
-        deposit_monthly_batch(self.client, assessment["assessment_id"])
+        deposit_monthly_batch(self.client, assessment["assessment_id"], action_pin="5793")
         self._login("Auditor", f"{month}-verify")
         self._post(
             "/api/auditor/deductions/verify/",
@@ -340,6 +344,17 @@ class MemberDashboardDeductionTests(TestCase):
         # outstanding balance from months with no direct-payment records.
         self.assertEqual(self._dashboard_numbers(self.carry_member), (500.0, 100.0))
         self.assertEqual(self._dashboard_numbers(self.full_member), (400.0, 0.0))
+
+    def test_total_deducted_is_zero_when_only_prior_year_months_exist(self):
+        # The Overview card is current-year scoped: a fully approved 2025
+        # month must not surface as a 2026 "Total Deducted" amount.
+        self._approve_month("2025-09", [(self.carry_member.member_id_PK, 100)])
+
+        self._login_as_member(self.carry_member)
+        response = self.client.get(reverse("member_dashboard"))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.context["total_dues_paid"], 100.0)
+        self.assertEqual(response.context["current_year_dues_paid"], 0.0)
 
     def test_server_rendered_overview_matches_deduction_months(self):
         carry = self.carry_member.member_id_PK

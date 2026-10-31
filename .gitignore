@@ -76,3 +76,17 @@ _archive/sql-dumps/old/
 *.tar.gz
 *.enc
 !_archive/sql-dumps/*schema-only*.sql
+/manuscript
+/corrections
+kilo.json
+# Dev / one-off scripts (not needed at runtime)
+scripts/find_email.py
+scripts/find_email2.py
+scripts/find_email3.py
+scripts/fix_triggers.py
+scripts/extract_tab_partials.py
+scripts/strip_partial_wrappers.py
+scripts/remove_filter_buttons.py
+scripts/db_table_browser.py
+scripts/generate_caufa_pwa_icons.py
+scripts/__pycache__/

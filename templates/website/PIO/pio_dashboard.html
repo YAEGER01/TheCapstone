@@ -1014,7 +1014,7 @@ tailwind.config={theme:{extend:{colors:{brand:{green:'#004d26',dark:'#18181b',gr
 </nav>
 
 <div class="sidebar-footer">
-<a href="{% url 'home' %}" target="_blank"><i class="fa-solid fa-up-right-from-square"></i> <span>View Website</span></a>
+<a href="{% url 'home' %}" target="_blank"><i class="fa-solid fa-up-right-from-square"></i> <span>Open Login Portal</span></a>
 <a class="logout" href="#" onclick="confirmLogout(event)"><i class="fa-solid fa-right-from-bracket"></i> <span>Logout</span></a>
 </div>
 </aside>
@@ -2154,7 +2154,7 @@ switchPage(window.location.hash ? window.location.hash.slice(1) : 'dashboard', f
     <!-- CAUFA Zero Trust: screen lock, badge, hard-check interception -->
     <link rel="stylesheet" href="{% static 'css/zt_badge.css' %}?v=20261008zt9" />
     <script>window.CAUFA_WARN_AUDIO_URL = "{% static 'audio/friendlyAlarm/loopAlarm.mp3' %}";</script>
-    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261015zt15"></script>
+    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261026otp9"></script>
     <script src="{% static 'js/shared/sidebar_peek.js' %}?v=20260928sp2"></script>
     {% include "website/shared/zt_badge.html" %}
     {% include "website/partials/_login_sound.html" %}

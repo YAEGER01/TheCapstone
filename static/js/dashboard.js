@@ -19,6 +19,11 @@ function __caufaMinimalSetActive(target) {
   document.querySelectorAll(".menu-item[data-target]").forEach((item) => {
     item.classList.toggle("active", item.getAttribute("data-target") === target);
   });
+  document
+    .querySelectorAll("#headerNavStrip .hn-btn[data-target], #headerNavStrip .hn-item[data-target]")
+    .forEach((el) => {
+      el.classList.toggle("is-active", el.getAttribute("data-target") === target);
+    });
   const viewTitle = document.getElementById("currentModuleTitle");
   const menuItem = document.querySelector(`.menu-item[data-target="${target}"]`);
   if (viewTitle && menuItem) {
@@ -111,6 +116,16 @@ function initDashboardNavigation() {
         item.getAttribute("data-target") === targetModule,
       );
     });
+    // Mirror the active module on the top header strip (primary buttons +
+    // dropdown items) so both navigations always agree.
+    document
+      .querySelectorAll("#headerNavStrip .hn-btn[data-target], #headerNavStrip .hn-item[data-target]")
+      .forEach((el) => {
+        el.classList.toggle(
+          "is-active",
+          el.getAttribute("data-target") === targetModule,
+        );
+      });
   }
 
   function updateViewTitle(moduleName) {

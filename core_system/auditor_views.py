@@ -2599,7 +2599,11 @@ def auditor_payment_years(request: HttpRequest):
     # month_covered format is "YYYY-MM", so we extract the year part
     years = set()
     member_start_years = []
-    for member in Member.objects.exclude(membership_status__iexact="retired"):
+    for member in (
+        Member.objects.exclude(membership_status__iexact="retired")
+        .exclude(member_classification=Member.CLASSIFICATION_RETIRED)
+        .exclude(member_classification=Member.CLASSIFICATION_NON_TEACHING)
+    ):
         if member.date_joined:
             member_start_years.append(member.date_joined.year)
     for due in MonthlyDues.objects.all():
@@ -2791,6 +2795,8 @@ def auditor_department_detail(request: HttpRequest):
     members = [
         member for member in Member.objects.filter(department=department)
         .exclude(membership_status__iexact="retired")
+        .exclude(member_classification=Member.CLASSIFICATION_RETIRED)
+        .exclude(member_classification=Member.CLASSIFICATION_NON_TEACHING)
         if not member.date_joined or member.date_joined.strftime("%Y-%m") <= month_key
     ]
     members.sort(key=lambda member: member.full_name or "")
@@ -3615,66 +3621,53 @@ def _resolve_expedite_member_ids(names) -> dict:
     return out
 
 
-@require_POST
-def auditor_notify_unfiled_aid(request: HttpRequest):
-    """Auditor expedites an unfiled/unreleased aid — asks the Treasurer to file it.
+def _notify_unfiled_aid_item(officer, kind, ref_id, recipient="", aid_label="",
+                             case_suffix="", collected=0.0, set_aside=0.0,
+                             custom_message="", ip=None):
+    """Send one unfiled-aid expedite notification (reusable per-item helper).
 
-    Body (JSON): {"assessment_item_id": int, "recipient": str, "aid_label": str,
-    "case_suffix": str, "collected": number, "set_aside": number,
-    "message": optional custom line}
-
-    Fans out an in-app + push notice (Notification rows, one per officer) to
-    all active Treasurer / President / Auditor officers so the expedite shows
-    on every role's NoticeCard. Deduped per assessment item while unread.
+    Returns a result dict:
+      {"ok": True, "skipped": False, "notified": N, "recipient": str, "aid_label": str}  — sent
+      {"ok": False, "skipped": True, "reason": str}                                      — already expedited & unread
+      {"ok": False, "skipped": False, "error": str, "status": int}                       — invalid input
     """
-    guard = require_role(request, role=["Auditor", "President"])
-    if guard is not None:
-        return guard
-
-    officer = resolve_officer_from_session(request)
-    if officer is None:
-        return JsonResponse({"ok": False, "error": "Officer session missing."}, status=401)
-
-    try:
-        payload = json.loads(request.body or "{}")
-    except json.JSONDecodeError:
-        return JsonResponse({"ok": False, "error": "Invalid JSON body."}, status=400)
-
-    kind = (payload.get("kind") or "item").strip().lower()
+    import re as _re
+    kind = (kind or "item").strip().lower()
     if kind not in ("item", "post"):
         kind = "item"
     try:
-        ref_id = int(payload.get("item_id") or payload.get("assessment_item_id") or payload.get("post_id") or 0)
+        ref_id = int(ref_id)
     except (TypeError, ValueError):
-        ref_id = 0
+        return {"ok": False, "skipped": False, "error": "Invalid aid reference id.", "status": 400}
     if ref_id <= 0:
-        return JsonResponse({"ok": False, "error": "A valid aid reference id is required."}, status=400)
+        return {"ok": False, "skipped": False, "error": "A valid aid reference id is required.", "status": 400}
 
-    import re as _re2
-    recipient = (payload.get("recipient") or "").strip() or "—"
-    aid_label = (payload.get("aid_label") or "").strip() or "Aid"
-    # Strip legacy "Set-aside ·" dev prefix — frontend now sends just the month.
-    case_suffix = _re2.sub(
-        r"(?i)^set-aside\s*[·•\-–—]\s*", "", (payload.get("case_suffix") or "").strip()
+    recipient = (recipient or "").strip() or "—"
+    aid_label = (aid_label or "").strip() or "Aid"
+    case_suffix = _re.sub(
+        r"(?i)^set-aside\s*[·•\-–—]\s*", "", (case_suffix or "").strip()
     ).strip()
-    custom_message = (payload.get("message") or "").strip()
     try:
-        collected = float(payload.get("collected") or 0)
+        collected = float(collected or 0)
     except (TypeError, ValueError):
         collected = 0.0
     try:
-        set_aside = float(payload.get("set_aside") or 0)
+        set_aside = float(set_aside or 0)
     except (TypeError, ValueError):
         set_aside = 0.0
+    custom_message = (custom_message or "").strip()
 
     key = _expedite_key(kind, ref_id)
     if Notification.objects.filter(
         notification_type=AID_EXPEDITE_TYPE, receipt_number=key, is_read=False
     ).exists():
-        return JsonResponse({
+        return {
             "ok": False,
-            "error": "This aid is already marked urgent — see the NoticeCard.",
-        }, status=409)
+            "skipped": True,
+            "reason": "Already expedited and unread on the NoticeCard.",
+            "recipient": recipient,
+            "aid_label": aid_label,
+        }
 
     case_bit = f" ({case_suffix})" if case_suffix else ""
     message = (
@@ -3690,7 +3683,10 @@ def auditor_notify_unfiled_aid(request: HttpRequest):
         account_status__iexact="active",
     ))
     if not targets:
-        return JsonResponse({"ok": False, "error": "No active officers to notify."}, status=404)
+        return {
+            "ok": False, "skipped": False, "error": "No active officers to notify.", "status": 404,
+            "recipient": recipient, "aid_label": aid_label,
+        }
 
     role_url = {"Treasurer": "/treasurer/", "President": "/president/", "Auditor": "/auditor/"}
     for t in targets:
@@ -3702,6 +3698,16 @@ def auditor_notify_unfiled_aid(request: HttpRequest):
                 category="aid",
                 url=role_url.get(t.role, "/"),
                 receipt_number=key,
+                sender_name=officer.full_name or "",
+                sender_role=officer.role or "",
+                extra_context={
+                    "aid_label": aid_label,
+                    "aid_recipient": recipient,
+                    "case_suffix": case_suffix,
+                    "collected": f"{collected:,.2f}",
+                    "set_aside": f"{set_aside:,.2f}",
+                    "custom_message": custom_message,
+                },
             )
         except Exception:
             logger.exception("Expedite fan-out failed for officer %s", getattr(t, "user_id_PK", "?"))
@@ -3718,20 +3724,158 @@ def auditor_notify_unfiled_aid(request: HttpRequest):
             "aid_label": aid_label,
             "notified_officers": len(targets),
         },
-        ip=request.META.get("REMOTE_ADDR"),
+        ip=ip,
         notes=f"Auditor marked filing of {aid_label} for {recipient} as urgent.",
     )
+
+    return {
+        "ok": True, "skipped": False, "notified": len(targets),
+        "recipient": recipient, "aid_label": aid_label,
+    }
+
+
+@require_POST
+def auditor_notify_unfiled_aid(request: HttpRequest):
+    """Auditor expedites an unfiled/unreleased aid — asks the Treasurer to file it.
+
+    Body (JSON): {"assessment_item_id": int, "recipient": str, "aid_label": str,
+    "case_suffix": str, "collected": number, "set_aside": number, "message": optional}
+
+    Single-item contract preserved. Fans out an in-app + push notice (one per
+    officer) to all active Treasurer / President / Auditor officers so the
+    expedite shows on every role's NoticeCard. Deduped per assessment item
+    while unread (AID_FILE_EXPEDITE).
+    """
+    guard = require_role(request, role=["Auditor", "President"])
+    if guard is not None:
+        return guard
+
+    officer = resolve_officer_from_session(request)
+    if officer is None:
+        return JsonResponse({"ok": False, "error": "Officer session missing."}, status=401)
+
     try:
-        _broadcast_to_group("treasurer_dashboard", {"type": "data_changed", "section": "notices"})
-        _broadcast_to_group("auditor_dashboard", {"type": "data_changed", "section": "notices"})
-        _broadcast_to_group("president_dashboard", {"type": "data_changed", "section": "notices"})
-    except Exception:
-        pass
+        payload = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"ok": False, "error": "Invalid JSON body."}, status=400)
+
+    kind = (payload.get("kind") or "item").strip().lower()
+    try:
+        ref_id = int(payload.get("item_id") or payload.get("assessment_item_id") or payload.get("post_id") or 0)
+    except (TypeError, ValueError):
+        ref_id = 0
+    recipient = (payload.get("recipient") or "").strip() or "—"
+    aid_label = (payload.get("aid_label") or "").strip() or "Aid"
+    case_suffix = payload.get("case_suffix") or ""
+    try:
+        collected = float(payload.get("collected") or 0)
+    except (TypeError, ValueError):
+        collected = 0.0
+    try:
+        set_aside = float(payload.get("set_aside") or 0)
+    except (TypeError, ValueError):
+        set_aside = 0.0
+    custom_message = (payload.get("message") or "").strip()
+
+    result = _notify_unfiled_aid_item(
+        officer, kind, ref_id, recipient, aid_label, case_suffix,
+        collected, set_aside, custom_message,
+        ip=request.META.get("REMOTE_ADDR"),
+    )
+    if not result["ok"]:
+        if result.get("skipped"):
+            return JsonResponse({"ok": False, "error": result["reason"]}, status=409)
+        return JsonResponse({"ok": False, "error": result["error"]}, status=result.get("status", 400))
 
     return JsonResponse({
         "ok": True,
-        "message": f"Treasurer notified — {aid_label} for {recipient} is now on the NoticeCard.",
-        "notified": len(targets),
+        "message": f"Treasurer notified — {result['aid_label']} for {result['recipient']} is now on the NoticeCard.",
+        "notified": result["notified"],
+    })
+
+
+@require_POST
+def auditor_notify_unfiled_aid_bulk(request: HttpRequest):
+    """Bulk expedite multiple unfiled aids in one action.
+
+    Body (JSON): {"items": [{kind, item_id/assessment_item_id/post_id, recipient,
+    aid_label, case_suffix, collected, set_aside, message}, ...]}  max 100 items.
+
+    Each item is validated independently; an invalid item does not block valid
+    ones. Returns per-item sent/skipped/failed results. Duplicate items in one
+    batch are skipped. Already-unread items are skipped without failing the
+    batch. Auditor/President-only; Treasurer remains blocked.
+    """
+    guard = require_role(request, role=["Auditor", "President"])
+    if guard is not None:
+        return guard
+
+    officer = resolve_officer_from_session(request)
+    if officer is None:
+        return JsonResponse({"ok": False, "error": "Officer session missing."}, status=401)
+
+    try:
+        payload = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"ok": False, "error": "Invalid JSON body."}, status=400)
+
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return JsonResponse({"ok": False, "error": "Provide a non-empty items array."}, status=400)
+    if len(items) > 100:
+        return JsonResponse({"ok": False, "error": "Batch size limit is 100 items."}, status=400)
+
+    results = []
+    seen = set()
+    for item in items:
+        kind = (item.get("kind") or "item").strip().lower()
+        try:
+            ref_id = int(item.get("item_id") or item.get("assessment_item_id") or item.get("post_id") or 0)
+        except (TypeError, ValueError):
+            ref_id = 0
+        dedupe_key = (kind, ref_id)
+        if dedupe_key in seen:
+            results.append({
+                "kind": kind, "ref_id": ref_id,
+                "recipient": (item.get("recipient") or "") or "",
+                "skipped": True, "reason": "Duplicate item in batch.",
+                "notified": 0,
+            })
+            continue
+        seen.add(dedupe_key)
+        result = _notify_unfiled_aid_item(
+            officer,
+            kind,
+            ref_id,
+            item.get("recipient"),
+            item.get("aid_label"),
+            item.get("case_suffix", ""),
+            item.get("collected", 0),
+            item.get("set_aside", 0),
+            item.get("message", ""),
+            ip=request.META.get("REMOTE_ADDR"),
+        )
+        results.append({
+            "kind": kind,
+            "ref_id": ref_id,
+            "recipient": (item.get("recipient") or "") or "",
+            "skipped": bool(result.get("skipped")),
+            "reason": result.get("reason", ""),
+            "error": result.get("error", ""),
+            "status": result.get("status"),
+            "notified": result.get("notified", 0),
+        })
+
+    sent = sum(1 for r in results if r.get("notified"))
+    skipped = sum(1 for r in results if r.get("skipped"))
+    failed = sum(1 for r in results if not r.get("skipped") and bool(r.get("error")))
+
+    return JsonResponse({
+        "ok": True,
+        "sent": sent,
+        "skipped": skipped,
+        "failed": failed,
+        "results": results,
     })
 
 

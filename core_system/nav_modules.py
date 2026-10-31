@@ -16,10 +16,24 @@ def _nav_flag(key: str, default: bool = True) -> bool:
 
 
 def get_nav_modules() -> dict[str, bool]:
-    return {
+    # Rendered on EVERY page via context processor — cache 60s so 2
+    # SystemSetting queries don't hit throttled shared MySQL per request.
+    try:
+        from django.core.cache import cache
+        hit = cache.get("caufa_nav_modules")
+        if isinstance(hit, dict):
+            return hit
+    except Exception:
+        cache = None
+    flags = {
         "sidebar": _nav_flag(NAV_MODULE_KEYS["sidebar"], True),
         "header_strip": _nav_flag(NAV_MODULE_KEYS["header_strip"], True),
     }
+    try:
+        cache.set("caufa_nav_modules", flags, 60)
+    except Exception:
+        pass
+    return flags
 
 
 def set_nav_modules(sidebar: bool, header_strip: bool) -> None:
@@ -33,6 +47,11 @@ def set_nav_modules(sidebar: bool, header_strip: bool) -> None:
         setting_key=NAV_MODULE_KEYS["header_strip"],
         defaults={"setting_value": "true" if header_strip else "false"},
     )
+    try:
+        from django.core.cache import cache
+        cache.delete("caufa_nav_modules")
+    except Exception:
+        pass
 
 
 def nav_modules_context(request):

@@ -374,7 +374,7 @@
           else if (s === "partial") cls += " is-partial";
           else if (s === "unpaid") cls += " is-unpaid";
           else if (s.indexOf("pending") >= 0) cls += " is-pending";
-          else if (s === "exempt") cls += " is-exempt";
+          else if (s === "exempt" || s === "non-teaching") cls += " is-exempt";
           else if (s === "retired") cls += " is-retired";
           else cls += " is-notdue";
           return '<span class="' + cls + '" title="' + esc(g.status) + '">' + esc(g.label) + "</span>";
@@ -475,8 +475,6 @@
   }
 
   function bind() {
-    }
-
     var flowTabs = document.querySelectorAll("#mtFlowTabs .filter-tab");
     Array.prototype.forEach.call(flowTabs, function (btn) {
       if (btn.dataset.bound) return;

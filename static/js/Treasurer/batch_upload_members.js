@@ -121,7 +121,7 @@
         '<option value="new" selected>New</option><option value="old">Old</option>' +
       "</select></td>" +
       '<td><select class="batch-classification" style="width:100%;padding:6px 6px;border:1px solid #cfdccc;border-radius:6px;font-size:13px;">' +
-        '<option value="Teaching" selected>Teaching</option><option value="Retired">Retired</option>' +
+        '<option value="Teaching" selected>Teaching</option><option value="Non-Teaching">Non-Teaching</option><option value="Retired">Retired</option>' +
       "</select></td>" +
       '<td><input type="email" class="batch-email" data-col="3" placeholder="emailaddress@isu.edu.ph" style="width:100%;padding:6px 6px;border:1px solid #cfdccc;border-radius:6px;font-size:13px;" /></td>' +
       '<td><input type="tel" class="batch-contact" data-col="4" maxlength="13" placeholder="0917-123-4567" style="width:100%;padding:6px 6px;border:1px solid #cfdccc;border-radius:6px;font-size:13px;" /></td>' +

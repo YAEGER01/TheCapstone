@@ -907,6 +907,32 @@
         flex-shrink: 0;
       }
       .header-nav-strip .hn-btn .hn-badge { margin-left: 2px; }
+      .header-nav-strip .hn-btn.hn-direct {
+        text-transform: none;
+        letter-spacing: 0;
+        align-self: center;
+        border: 1px solid rgba(27, 94, 32, 0.28);
+        border-radius: 999px;
+        background: #f2f8f2;
+        color: #14532d;
+      }
+      .header-nav-strip .hn-btn.hn-direct i {
+        font-size: 12px;
+        color: #1b5e20;
+      }
+      .header-nav-strip .hn-btn.hn-direct:hover {
+        background: #e1eedf;
+        border-color: #1b5e20;
+        color: #14532d;
+      }
+      .header-nav-strip .hn-btn.hn-direct.is-active {
+        color: #fff;
+        background: #1b5e20;
+        border-color: #1b5e20;
+      }
+      .header-nav-strip .hn-btn.hn-direct.is-active i {
+        color: #fff;
+      }
       .header-nav-strip .hn-item .hn-badge { margin-left: auto; }
       @media (max-width: 900px) {
         .header-nav-strip {
@@ -2822,6 +2848,8 @@
   .nav-group-title{color:rgba(255,255,255,.4);font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;padding:12px 8px 2px;cursor:pointer;user-select:none;display:flex;align-items:center;justify-content:space-between;}
   .nav-group-title::after{content:"▾";font-size:9px;opacity:.7;}
   .nav-group-title.collapsed::after{content:"▸";}
+  .nav-primary{padding:2px 0 8px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.09);}
+  .sidebar.collapsed .nav-primary{padding-bottom:10px;margin-bottom:6px;}
   .sidebar .nav-item{color:rgba(255,255,255,.74);font-size:14.5px;min-height:42px;padding:8px 12px;display:flex;align-items:center;gap:12px;border-radius:9px;cursor:pointer;transition:background .12s,color .12s;position:relative;margin:2px 0;white-space:nowrap;}
   .sidebar .nav-item:hover{background:rgba(255,255,255,.09);color:#fff;}
   .sidebar .nav-item.active{background:var(--green);color:#fff;font-weight:600;}
@@ -2830,6 +2858,30 @@
   .sidebar .nav-item:hover .ico{color:rgba(255,255,255,.74);filter:none;text-shadow:none;}
   .sidebar .nav-item.active .ico{color:#fff;}
   .sidebar .nav-item.active{background:var(--green);color:#fff;box-shadow:none;text-shadow:none;}
+  /* Pinned primary buttons: thin white outline + pure-white labels so the
+     daily workspace items stand out from the dimmer grouped links. */
+  .nav-primary .nav-item{
+    border:1px solid rgba(255,255,255,.5);
+    background:rgba(255,255,255,.08);
+    color:#fff;
+    font-weight:600;
+    margin:4px 0;
+    transition:background .15s,color .15s,border-color .15s,box-shadow .15s;
+  }
+  .nav-primary .nav-item .ico{color:#fff;}
+  .nav-primary .nav-item:hover{
+    background:rgba(255,255,255,.16);
+    border-color:#fff;
+    color:#fff;
+  }
+  .nav-primary .nav-item:hover .ico{color:#fff;}
+  .nav-primary .nav-item.active{
+    background:#23a55a;
+    border-color:#fff;
+    color:#fff;
+    box-shadow:0 0 0 2px rgba(255,255,255,.14),0 4px 12px rgba(0,0,0,.18);
+  }
+  .nav-primary .nav-item.active .ico{color:#fff;}
   .nav-badge{margin-left:auto;background:var(--red);color:#fff;font-size:11px;font-weight:700;border-radius:20px;padding:2px 8px;min-width:18px;text-align:center;display:inline-flex;align-items:center;justify-content:center;}
   .sidebar .menu-item .menu-text,.sidebar .nav-item.menu-item .menu-text{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;line-height:1.25;}
   .sidebar .menu-item .nav-badge,.sidebar .menu-item .menu-badge,.sidebar .menu-item .notif-dot,.sidebar .menu-item .green-dot{margin-left:auto;flex-shrink:0;align-self:center;}
@@ -4133,28 +4185,32 @@
     </div>
   </div>
 
-  <div class="nav-group-title">OVERVIEW</div>
-  <div class="nav-item menu-item active" data-target="dashboard-overview"><span class="ico"><i class="fas fa-th-large"></i></span><span class="menu-text">Dashboard</span></div>
+  <!-- Primary workspace buttons: pinned above the collapsible groups so the
+       five most-used modules stay one click away instead of living inside a
+       drawer. Order follows the President's daily workflow. -->
+  <div class="nav-primary">
+    <div class="nav-item menu-item active" data-target="dashboard-overview"><span class="ico"><i class="fas fa-th-large"></i></span><span class="menu-text">Dashboard</span></div>
+    <div class="nav-item menu-item" data-target="president-monthly-assessment"><span class="ico"><i class="fas fa-calendar-check"></i></span><span class="menu-text">Record Monthly Dues</span><span class="nav-badge" id="ma-pending-dot" style="display:none">0</span></div>
+    <div class="nav-item menu-item" data-target="aid-final-approval" onclick="window.setActiveModule('aid-final-approval')"><span class="ico"><i class="fas fa-stamp"></i></span><span class="menu-text">Aid Approval</span><span class="nav-badge" id="aid-final-dot" style="display:none"></span></div>
+    <div class="nav-item menu-item" data-target="reports-fund-approval"><span class="ico"><i class="fas fa-file-signature"></i></span><span class="menu-text">Fund Reports Approval</span><span class="nav-badge" id="fund-reports-p-dot" style="display:none">0</span></div>
+    <div class="nav-item menu-item" data-target="administration-officers"><span class="ico"><i class="fas fa-user-gear"></i></span><span class="menu-text">Account Management</span></div>
+  </div>
 
-  <div class="nav-group-title">APPROVALS</div>
 {% comment %}<div class="nav-item menu-item" data-target="presidential-payments" data-nav-category="membership-fee"><span class="ico"><i class="fas fa-file-invoice-dollar"></i></span><span class="menu-text">Payments Verification</span><span class="nav-badge" id="pres-payments-dot"></span></div>{% endcomment %}
-  <div class="nav-item menu-item" data-target="aid-final-approval" onclick="window.setActiveModule('aid-final-approval')"><span class="ico"><i class="fas fa-stamp"></i></span><span class="menu-text">Aid Approval</span><span class="nav-badge" id="aid-final-dot" style="display:none"></span></div>
 {% comment %}<div class="nav-item menu-item" data-target="presidential-aid-requests" data-nav-category="medical-aid"><span class="ico"><i class="fas fa-file-medical-alt"></i></span><span class="menu-text">Aid &amp; Claims</span><span class="nav-badge" id="pres-aid-dot"></span></div>{% endcomment %}
 {% comment %}<div class="nav-item menu-item" data-target="president-finish-approvals"><span class="ico"><i class="fas fa-check-double"></i></span><span class="menu-text">Finish Approvals</span><span class="nav-badge" id="pres-finish-dot"></span></div>{% endcomment %}
 {% comment %}<div class="nav-item menu-item" data-target="president-registration-requests"><span class="ico"><i class="fas fa-user-check"></i></span><span class="menu-text">Registration Approval</span><span class="nav-badge" id="president-reg-dot"></span></div>{% endcomment %}
+
   <div class="nav-group-title">ISUCauFA, Inc. FUND</div>
   <div class="nav-item menu-item" data-target="fund-overview"><span class="ico"><i class="fas fa-sack-dollar"></i></span><span class="menu-text">Fund Overview</span></div>
   <div class="nav-item menu-item" data-target="fund-ledger"><span class="ico"><i class="fas fa-file-invoice"></i></span><span class="menu-text">General Fund Ledger</span></div>
 
 
   <div class="nav-group-title">FINANCE</div>
-  <div class="nav-item menu-item" data-target="president-monthly-assessment"><span class="ico"><i class="fas fa-calendar-check"></i></span><span class="menu-text">Record Monthly Dues</span><span class="nav-badge" id="ma-pending-dot" style="display:none">0</span></div>
   <div class="nav-item menu-item" data-target="president-member-ledger"><span class="ico"><i class="fas fa-book"></i></span><span class="menu-text">Member Ledger</span></div>
 {% comment %}<div class="nav-item menu-item" data-target="view-executive-ledger"><span class="ico"><i class="fas fa-clock-rotate-left"></i></span><span class="menu-text">Disbursement Logs</span></div>{% endcomment %}
 
-  <div class="nav-group-title">REPORTS</div>
 {% comment %}<div class="nav-item menu-item" data-target="fund-summary-view"><span class="ico"><i class="fas fa-chart-pie"></i></span><span class="menu-text">Fund Summary</span></div>{% endcomment %}
-  <div class="nav-item menu-item" data-target="reports-fund-approval"><span class="ico"><i class="fas fa-file-signature"></i></span><span class="menu-text">Fund Reports Approval</span><span class="nav-badge" id="fund-reports-p-dot" style="display:none">0</span></div>
 
   <div class="nav-group-title">GOVERNANCE</div>
   <div class="nav-item menu-item" data-target="bylaws-constants"><span class="ico"><i class="fas fa-scale-balanced"></i></span><span class="menu-text">Policy Constants</span></div>
@@ -4163,7 +4219,6 @@
 
   <div class="nav-group-title">ADMINISTRATION</div>
   <div class="nav-item menu-item" data-target="system-logs"><span class="ico"><i class="fas fa-clipboard-list"></i></span><span class="menu-text">Audit Trail</span></div>
-  <div class="nav-item menu-item" data-target="administration-officers"><span class="ico"><i class="fas fa-user-gear"></i></span><span class="menu-text">Account Management</span></div>
 {% comment %}<div class="nav-item menu-item" data-target="administration-self-enroll"><span class="ico"><i class="fas fa-user-plus"></i></span><span class="menu-text">Self-Enrollment</span></div>{% endcomment %}
 {% comment %}<div class="nav-item menu-item" data-target="administration-backups"><span class="ico"><i class="fas fa-database"></i></span><span class="menu-text">Backup Management</span></div>{% endcomment %}
 
@@ -4218,18 +4273,11 @@
 
         <!-- Header nav strip: static HTML + CSS — mirrors active President sidebar items -->
         <nav class="header-nav-strip" id="headerNavStrip" aria-label="Module navigation">
-          <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Overview <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
-            <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="dashboard-overview"><i class="fas fa-th-large"></i>Dashboard</button></li>
-            </ul>
-          </div>
-          <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Approvals <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
-            <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="aid-final-approval"><i class="fas fa-stamp"></i>Final Approval<span class="hn-badge" data-badge-for="aid-final-dot"></span></button></li>
-            </ul>
-          </div>
+          <button type="button" class="hn-btn hn-direct is-active" data-target="dashboard-overview"><i class="fas fa-th-large"></i>Dashboard</button>
+          <button type="button" class="hn-btn hn-direct" data-target="president-monthly-assessment"><i class="fas fa-calendar-check"></i>Record Monthly Dues<span class="hn-badge" data-badge-for="ma-pending-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="aid-final-approval"><i class="fas fa-stamp"></i>Aid Approval<span class="hn-badge" data-badge-for="aid-final-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="reports-fund-approval"><i class="fas fa-file-signature"></i>Fund Reports Approval<span class="hn-badge" data-badge-for="fund-reports-p-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="administration-officers"><i class="fas fa-user-gear"></i>Account Management</button>
           <div class="hn-cat">
             <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">ISUCauFA Fund <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
@@ -4238,16 +4286,9 @@
             </ul>
           </div>
           <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Finance <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
+            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Finance <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="president-monthly-assessment"><i class="fas fa-calendar-check"></i>Record Monthly Dues<span class="hn-badge" data-badge-for="ma-pending-dot"></span></button></li>
               <li><button type="button" class="hn-item" data-target="president-member-ledger"><i class="fas fa-book"></i>Member Ledger</button></li>
-            </ul>
-          </div>
-          <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Reports <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
-            <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="reports-fund-approval"><i class="fas fa-file-signature"></i>Fund Reports Approval<span class="hn-badge" data-badge-for="fund-reports-p-dot"></span></button></li>
             </ul>
           </div>
           <div class="hn-cat">
@@ -4262,7 +4303,6 @@
             <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Administration <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
               <li><button type="button" class="hn-item" data-target="system-logs"><i class="fas fa-clipboard-list"></i>Audit Trail</button></li>
-              <li><button type="button" class="hn-item" data-target="administration-officers"><i class="fas fa-user-gear"></i>Account Management</button></li>
             </ul>
           </div>
           <div class="hn-cat">
@@ -4353,10 +4393,57 @@
             syncSticky();
           }
 
+          function goTo(target) {
+            if (!target) return;
+            closeAllMenus();
+
+            if (typeof window.setActiveModule === "function") {
+              try { window.setActiveModule(target); } catch (err) {}
+            }
+
+            var mods = document.querySelectorAll(".dashboard-module");
+            for (var m = 0; m < mods.length; m++) {
+              mods[m].classList.toggle("active", mods[m].id === target);
+            }
+            if (!document.getElementById(target)) {
+              var def = document.getElementById("dashboard-overview");
+              if (def) def.classList.add("active");
+            }
+            var sideItems = document.querySelectorAll(".menu-item[data-target]");
+            for (var s = 0; s < sideItems.length; s++) {
+              sideItems[s].classList.toggle(
+                "active",
+                sideItems[s].getAttribute("data-target") === target
+              );
+            }
+            var navItems = strip.querySelectorAll(".hn-item[data-target], .hn-btn[data-target]");
+            for (var h = 0; h < navItems.length; h++) {
+              navItems[h].classList.toggle(
+                "is-active",
+                navItems[h].getAttribute("data-target") === target
+              );
+            }
+            var titleEl = document.getElementById("currentModuleTitle");
+            var menuItem = document.querySelector('.menu-item[data-target="' + target + '"]');
+            if (titleEl && menuItem) {
+              var text = menuItem.querySelector(".menu-text");
+              if (text) titleEl.textContent = text.textContent.trim();
+            }
+            var drawer = document.getElementById("appSidebar");
+            if (drawer) drawer.classList.remove("open-mobile");
+          }
+
           strip.addEventListener("click", function (e) {
             var btn = e.target.closest(".hn-btn");
             if (btn && strip.contains(btn)) {
+              // Primary buttons navigate directly; category buttons open a menu.
+              if (btn.hasAttribute("data-target")) {
+                e.preventDefault();
+                goTo(btn.getAttribute("data-target"));
+                return;
+              }
               var cat = btn.closest(".hn-cat");
+              if (!cat) return;
               var wasOpen = cat.classList.contains("is-open");
               closeAllMenus(wasOpen ? null : cat);
               if (!wasOpen) {
@@ -4383,44 +4470,7 @@
               return;
             }
 
-            var target = item.getAttribute("data-target");
-            if (!target) return;
-            closeAllMenus();
-
-            if (typeof window.setActiveModule === "function") {
-              try { window.setActiveModule(target); } catch (err) {}
-            }
-
-            var mods = document.querySelectorAll(".dashboard-module");
-            for (var m = 0; m < mods.length; m++) {
-              mods[m].classList.toggle("active", mods[m].id === target);
-            }
-            if (!document.getElementById(target)) {
-              var def = document.getElementById("dashboard-overview");
-              if (def) def.classList.add("active");
-            }
-            var sideItems = document.querySelectorAll(".menu-item[data-target]");
-            for (var s = 0; s < sideItems.length; s++) {
-              sideItems[s].classList.toggle(
-                "active",
-                sideItems[s].getAttribute("data-target") === target
-              );
-            }
-            var hnItems = strip.querySelectorAll(".hn-item[data-target]");
-            for (var h = 0; h < hnItems.length; h++) {
-              hnItems[h].classList.toggle(
-                "is-active",
-                hnItems[h].getAttribute("data-target") === target
-              );
-            }
-            var titleEl = document.getElementById("currentModuleTitle");
-            var menuItem = document.querySelector('.menu-item[data-target="' + target + '"]');
-            if (titleEl && menuItem) {
-              var text = menuItem.querySelector(".menu-text");
-              if (text) titleEl.textContent = text.textContent.trim();
-            }
-            var drawer = document.getElementById("appSidebar");
-            if (drawer) drawer.classList.remove("open-mobile");
+            goTo(item.getAttribute("data-target"));
           });
 
           document.addEventListener("click", function (e) {
@@ -8819,6 +8869,7 @@
                 #president-monthly-assessment .ma-attach-card { border:1.5px dashed #d5ded5; border-radius:12px; padding:14px 16px; background:#fcfdfc; }
                 #president-monthly-assessment .ma-dropzone { border:1.5px dashed #c8d4c8; border-radius:9px; background:#f4f8f4; padding:12px 14px; text-align:center; font-size:0.8rem; color:#5f7a5f; cursor:pointer; transition:all .15s ease; }
                 #president-monthly-assessment .ma-dropzone:hover, #president-monthly-assessment .ma-dropzone.ma-dragover { border-color:#2e7d32; background:#eaf4ea; color:#1b5e20; }
+                #president-monthly-assessment .ma-dropzone.ma-locked { border-style:solid; border-color:#d5ded5; background:#f7f8f7; color:#8a949e; cursor:not-allowed; pointer-events:none; }
                 #president-monthly-assessment .ma-btn-secondary { border:1px solid #cfdccc; background:#fff; color:#374151; border-radius:8px; padding:9px 20px; font-size:0.86rem; font-weight:600; cursor:pointer; font-family:"Inter", sans-serif; display:inline-flex; align-items:center; justify-content:center; gap:8px; letter-spacing:0.01em; box-shadow:0 2px 6px rgba(0,0,0,0.08); transition:all 0.25s ease; }
                 #president-monthly-assessment .ma-btn-secondary:hover:not(:disabled) { background:#f4f7f4; border-color:#2e7d32; color:#1b5e20; transform:translateY(-1px); box-shadow:0 4px 12px rgba(27,94,32,0.18); }
                 #president-monthly-assessment .ma-btn-primary { border:none; background:#1b5e20; color:#fff; border-radius:8px; padding:9px 22px; font-size:0.86rem; font-weight:600; cursor:pointer; font-family:"Inter", sans-serif; display:inline-flex; align-items:center; justify-content:center; gap:8px; letter-spacing:0.01em; box-shadow:0 2px 6px rgba(0,0,0,0.08); transition:all 0.25s ease; }
@@ -9054,11 +9105,11 @@
 
                          onclick="document.getElementById('ma-file-request_letter').click()">
 
-                      <span id="ma-dz-text-request_letter">Drop image or click to choose · JPG, PNG, WEBP up to 10 MB</span>
+                      <span id="ma-dz-text-request_letter">Drop file or click to choose · JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV up to 10 MB</span>
 
                     </div>
 
-                    <input type="file" id="ma-file-request_letter" accept="image/png,image/jpeg,image/webp" multiple style="display:none;" onchange="maFilePicked('request_letter', this)" />
+                    <input type="file" id="ma-file-request_letter" accept=".jpg,.jpeg,.png,.webp,.pdf,.docx,.xlsx,.csv,image/jpeg,image/png,image/webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" multiple style="display:none;" onchange="maFilePicked('request_letter', this)" />
 
                     <div id="ma-current-request_letter" style="font-size:0.78rem; margin-top:7px; color:#475569;"></div>
 
@@ -9074,11 +9125,11 @@
 
                          onclick="document.getElementById('ma-file-deduction_sheet').click()">
 
-                      <span id="ma-dz-text-deduction_sheet">Drop image or click to choose · JPG, PNG, WEBP up to 10 MB</span>
+                      <span id="ma-dz-text-deduction_sheet">Drop file or click to choose · JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV up to 10 MB</span>
 
                     </div>
 
-                    <input type="file" id="ma-file-deduction_sheet" accept="image/png,image/jpeg,image/webp" multiple style="display:none;" onchange="maFilePicked('deduction_sheet', this)" />
+                    <input type="file" id="ma-file-deduction_sheet" accept=".jpg,.jpeg,.png,.webp,.pdf,.docx,.xlsx,.csv,image/jpeg,image/png,image/webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" multiple style="display:none;" onchange="maFilePicked('deduction_sheet', this)" />
 
                     <div id="ma-current-deduction_sheet" style="font-size:0.78rem; margin-top:7px; color:#475569;"></div>
 
@@ -13469,7 +13520,7 @@
 
               <input type="text" id="officer_password" placeholder="Leave blank to keep current (edit mode)" />
 
-              <small id="officer_password_hint" style="display:none;color:#2e7d32;font-size:0.78rem;margin-top:4px;">Officer replaced — set a new password. The previous holder's PIN, authenticator, backup codes and sessions will be reset.</small>
+              <small id="officer_password_hint" style="display:none;color:#2e7d32;font-size:0.78rem;margin-top:4px;">Officer replaced — set a new password. The previous holder's login password, PIN, authenticator, backup codes, sessions and push notifications will be revoked.</small>
 
             </div>
 
@@ -13481,6 +13532,8 @@
 
                 <option value="">-- Select officer role --</option>
 
+                <option value="President">President</option>
+
                 <option value="Secretary">Secretary</option>
 
                 <option value="Treasurer">Treasurer</option>
@@ -13490,6 +13543,8 @@
                 <option value="Public Information Officer">Public Information Officer</option>
 
               </select>
+
+              <small style="display:block;margin-top:6px;color:#5f6f5f;">When you change an existing officer's name, username, or term, a new account is created for the incoming officer. The previous account stays Inactive and keeps its historical records.</small>
 
             </div>
 
@@ -13753,7 +13808,7 @@
 
     </script>
 
-    <script src="{% static 'js/President/sidebarNav.js' %}?v=20260928psn14"></script>
+    <script src="{% static 'js/President/sidebarNav.js' %}?v=20261031psn15"></script>
     <script src="{% static 'js/shared/sidebar_peek.js' %}?v=20260928sp2"></script>
 
     <script src="{% static 'js/status-utils.js' %}?v=20260902bust5"></script>
@@ -14047,7 +14102,7 @@
     <script defer src="{% static 'js/backup-nudge.js' %}?v=20261006bn2"></script>
 
     <script src="{% static 'js/President/aid_finish_approval.js' %}?v=20260902bust5"></script>
-    <script src="{% static 'js/President/monthly_assessment.js' %}?v=20261007ma58"></script>
+    <script src="{% static 'js/President/monthly_assessment.js' %}?v=20261031ma64"></script>
     <script src="{% static 'js/President/aid_approval_new.js' %}?v=20260912afa5"></script>
     <script src="{% static 'js/shared/fund_overview.js' %}?v=20260913fx12"></script>
 
@@ -14787,6 +14842,19 @@
               false,
 
             );
+
+            // Policy amounts feed the Monthly Due form's auto-rendered
+            // defaults. Refresh them now so switching to that module in the
+            // same page session uses the just-saved amounts immediately.
+            if (typeof window.maRefreshPolicyDefaults === "function") {
+              try {
+                await window.maRefreshPolicyDefaults();
+              } catch (e) {}
+            } else if (typeof window.loadMonthlyAssessments === "function") {
+              try {
+                await window.loadMonthlyAssessments();
+              } catch (e) {}
+            }
 
           }
 
@@ -15947,7 +16015,7 @@
     </script>
 
     <script>window.CAUFA_WARN_AUDIO_URL = "{% static 'audio/friendlyAlarm/loopAlarm.mp3' %}";</script>
-    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261015zt15"></script>
+    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261026otp9"></script>
 
     <script>
 
@@ -16963,13 +17031,19 @@
 
           if (data.ok) {
 
-            if (id && data.mid_term_turnover) {
+            if (id && (data.replaced_officer_id || data.mid_term_turnover)) {
 
-              showOfficerMessage("Mid-term turnover recorded. Fellow officers and all members have been notified; the previous holder's credentials were reset (" + (data.security_reset || []).join(", ") + ").", false);
+              var resetText = (data.security_reset && data.security_reset.length)
+                ? " Previous holder's credentials revoked (" + data.security_reset.join(", ") + ")."
+                : "";
 
-            } else if (id && data.security_reset && data.security_reset.length) {
-
-              showOfficerMessage("Officer updated successfully. Previous holder's credentials reset (" + data.security_reset.join(", ") + ") — the new officer starts fresh.", false);
+              showOfficerMessage(
+                "Turnover recorded. A new account was created for " + (data.officer && data.officer.full_name ? data.officer.full_name : "the incoming officer") +
+                "; the previous account is now Inactive and keeps its historical records." +
+                (data.mid_term_turnover ? " All members and fellow officers were notified." : " Fellow officers were notified.") +
+                resetText,
+                false
+              );
 
             } else {
 

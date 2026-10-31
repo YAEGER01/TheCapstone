@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 
@@ -6,7 +7,6 @@ from django.conf import settings
 from django.core.files.storage import default_storage
 from django.http import HttpRequest, JsonResponse, HttpResponse
 from django.shortcuts import get_object_or_404
-from django.template.loader import render_to_string
 from django.views.decorators.http import require_GET, require_POST
 from django.utils import timezone
 
@@ -24,7 +24,71 @@ from core_system.services.reporting import (
     resolve_report_range,
     resolve_report_range_from_period,
 )
-from core_system.services.email_service import send_html_email
+from core_system.services.email_service import (
+    flush_email_queue_async,
+    send_html_email_async,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _notify_fund_report_officers(
+    *,
+    report,
+    roles,
+    notification_type,
+    message,
+    status_label,
+    sender,
+    url_by_role,
+    remarks="",
+):
+    """Send the report workflow notice to every active officer in ``roles``.
+
+    Each officer gets an in-app notification, Web Push, and a branded email
+    (``emails/fund_report_status.html``) through the shared notification
+    service. Best-effort: a notification failure never blocks the workflow.
+    """
+    from core_system.services.notifications import notify_officer
+
+    context = {
+        "report_id": report.report_id_PK,
+        "report_period": report.report_period,
+        "report_title": (report.report_title or "").strip()
+        or f"{format_report_type_label(report.report_type)} Fund Report",
+        "report_type": format_report_type_label(report.report_type),
+        "report_status": status_label,
+        "remarks": remarks,
+    }
+    try:
+        officers = list(
+            OfficerUser.objects.filter(
+                role__in=roles, account_status__iexact="active"
+            )
+        )
+    except Exception:
+        logger.exception(
+            "Could not load report workflow officers for report %s",
+            report.report_id_PK,
+        )
+        return
+    for officer in officers:
+        try:
+            notify_officer(
+                officer,
+                notification_type=notification_type,
+                message=message,
+                category="reports",
+                url=url_by_role.get(officer.role, "/"),
+                sender_name=getattr(sender, "full_name", "") or "",
+                sender_role=getattr(sender, "role", "") or "",
+                extra_context=context,
+            )
+        except Exception:
+            logger.exception(
+                "Fund report notification failed for officer %s",
+                getattr(officer, "user_id_PK", "?"),
+            )
 
 
 def _archive_approved_report_document(report, approving_officer):
@@ -391,6 +455,23 @@ def treasurer_submit_fund_report(request: HttpRequest, report_id: int):
     except Exception:
         pass
 
+    report_label = (report.report_title or "").strip() or (
+        f"{format_report_type_label(report.report_type)} Fund Report"
+    )
+    _notify_fund_report_officers(
+        report=report,
+        roles=["Auditor"],
+        notification_type="Fund Report Submitted",
+        status_label="Submitted for Audit",
+        message=(
+            f"Fund report '{report_label}' for {report.report_period} was "
+            f"submitted by {getattr(officer, 'full_name', 'the Treasurer')} "
+            "and is awaiting your verification."
+        ),
+        sender=officer,
+        url_by_role={"Auditor": "/auditor/"},
+    )
+
     return JsonResponse({"ok": True, "status": report.report_status})
 
 
@@ -479,6 +560,26 @@ def auditor_verify_fund_report(request: HttpRequest, report_id: int):
         )
     except Exception:
         pass
+
+    # Notify the President that a verified report awaits final approval.
+    # Without this, the President never learns the report is ready, never
+    # approves it, and members are never emailed the approved report.
+    report_label = (report.report_title or "").strip() or (
+        f"{format_report_type_label(report.report_type)} Fund Report"
+    )
+    _notify_fund_report_officers(
+        report=report,
+        roles=["President"],
+        notification_type="Fund Report Verified",
+        status_label="Verified",
+        message=(
+            f"Fund report '{report_label}' for {report.report_period} was "
+            f"verified by {getattr(officer, 'full_name', 'the Auditor')} "
+            "and awaits your final approval."
+        ),
+        sender=officer,
+        url_by_role={"President": "/president/"},
+    )
 
     return JsonResponse({"ok": True, "status": report.report_status})
 
@@ -678,6 +779,15 @@ def president_approve_fund_report(request: HttpRequest, report_id: int):
     # File the approved report into the Treasurer's and President's Document
     # Repositories so it is viewable/downloadable from each dashboard.
     _archive_approved_report_document(report, officer)
+
+    # Email members off the request thread so approval still returns quickly.
+    try:
+        _send_fund_report_email_in_background(report.report_id_PK)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "Could not start fund report email for %s", report.report_id_PK
+        )
 
     return JsonResponse({"ok": True, "status": report.report_status})
 
@@ -1437,113 +1547,234 @@ def _build_report_pdf_bytes(report):
     pdf_bytes = buffer.getvalue()
     buffer.close()
     return pdf_bytes
-def _send_fund_report_email(report):
+
+
+def _send_fund_report_email(report, recipient_emails=None):
+    """Email an approved report to members via the durable email queue.
+
+    By default every non-retired member with an email address gets one copy.
+    ``recipient_emails`` may be supplied for a controlled resend to specific
+    addresses. Returns the number of emails queued for delivery.
+
+    Uses ``send_html_email_async`` (OutgoingEmail + kill switch + queue
+    worker + retry) instead of raw ``EmailMultiAlternatives``, so every
+    report email is durably tracked, retried on transient SMTP failure, and
+    survives worker/process recycling.
+    """
     if not report.file_path:
-        return False
-
-    try:
-        from core_system.email_killswitch import is_email_sending_enabled
-
-        if not is_email_sending_enabled():
-            import logging as _logging
-
-            _logging.getLogger(__name__).warning(
-                "Email kill switch is OFF — fund report email for %s blocked.",
-                getattr(report, "report_id_PK", "?"),
-            )
-            return False
-    except Exception:
-        pass
+        return 0
 
     full_path = os.path.join(settings.MEDIA_ROOT, report.file_path)
     if not os.path.exists(full_path):
-        return False
+        return 0
 
-    members = Member.objects.exclude(
-        membership_status__iexact="Retired"
-    ).exclude(email__isnull=True).exclude(email__exact="")
+    if recipient_emails is None:
+        members = Member.objects.exclude(
+            membership_status__iexact="Retired"
+        ).exclude(email__isnull=True).exclude(email__exact="")
+        recipients = list(members.values_list("email", flat=True))
+    else:
+        recipients = list(recipient_emails)
 
-    recipient_emails = list(members.values_list("email", flat=True))
-    if not recipient_emails:
-        return False
+    cleaned = []
+    seen = set()
+    for email_addr in recipients:
+        addr = str(email_addr or "").strip()
+        key = addr.lower()
+        if not addr or "@" not in addr or key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(addr)
+    if not cleaned:
+        return 0
 
     period_label = report.report_period
     report_type_label = format_report_type_label(report.report_type)
+    report_title = (report.report_title or "").strip()
+    report_heading = report_title or f"{report_type_label} Fund Report"
 
     context = {
         "period": period_label,
-        "report_type": report_type_label,
+        "report_heading": report_heading,
+        "report_type": report_heading,
         "prepared_by": report.prepared_by_user_id_FK.full_name if report.prepared_by_user_id_FK else "ISUCauFA, Inc.",
     }
 
+    subject = f"ISUCauFA, Inc. {report_heading} - {period_label}"
+
+    # Build the report attachment as PDF, or fall back to the stored
+    # workbook. Save to a temp file so the queue worker can read it from
+    # disk during SMTP send.
+    attachment_name = None
+    attachment_path = None
+    attachment_type = None
     try:
-        html_content = render_to_string("emails/fund_contribution_report.html", context)
+        pdf_bytes = _build_report_pdf_bytes(report)
     except Exception:
-        html_content = (
-            f"<p>Dear Member,</p>"
-            f"<p>The {report_type_label} Organization Fund Report for {period_label} has been approved and is attached.</p>"
+        logger.exception("PDF build failed for fund report %s", report.report_id_PK)
+        pdf_bytes = None
+
+    if pdf_bytes:
+        import tempfile
+        attachment_name = f"FR-{report.report_id_PK:05d}_{report.report_period}.pdf"
+        tmp_dir = os.path.join(settings.MEDIA_ROOT, "_tmp")
+        os.makedirs(tmp_dir, exist_ok=True)
+        attachment_path = os.path.join(tmp_dir, attachment_name)
+        with open(attachment_path, "wb") as f:
+            f.write(pdf_bytes)
+        attachment_type = "application/pdf"
+    else:
+        try:
+            attachment_name = os.path.basename(report.file_path)
+            attachment_path = full_path
+            attachment_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        except OSError:
+            attachment_path = None
+
+    attachments = None
+    if attachment_path:
+        attachments = [{"path": attachment_path, "name": attachment_name, "mime": attachment_type}]
+
+    # Data privacy: send one email PER MEMBER so no recipient can see the
+    # other members' email addresses (nothing is exposed in To/Cc/Bcc).
+    queued = 0
+    for email_addr in cleaned:
+        try:
+            ok = send_html_email_async(
+                subject=subject,
+                recipient_list=[email_addr],
+                html_template="emails/fund_contribution_report.html",
+                context=context,
+                attachments=attachments,
+            )
+            if ok:
+                queued += 1
+            else:
+                logger.error(
+                    "Failed to queue fund report email to %s (kill switch off)",
+                    email_addr,
+                )
+        except Exception as exc:
+            logger.error("Failed to queue fund report email to %s: %s", email_addr, exc)
+
+    if queued:
+        logger.info(
+            "Queued fund report %s to %s recipient(s)", report.report_id_PK, queued
         )
+    return queued
 
-    text_content = (
-        f"ISUCauFA, Inc. {report_type_label} Fund Report - {period_label}\n"
-        f"Prepared by: {context['prepared_by']}\n"
-        "---\n"
-        "This email was sent by ISUCauFA, Inc..\n"
-    )
 
-    from email.mime.image import MIMEImage
-    from pathlib import Path
+def _send_fund_report_email_in_background(report_id: int) -> None:
+    """Queue an approved report email to all members via the durable email
+    queue (OutgoingEmail rows + transaction.on_commit worker).
 
-    from django.core.mail import EmailMultiAlternatives
+    Replaces the raw daemon-thread approach: delivery now survives request
+    end and worker recycling. One queued email per member for privacy (no
+    recipient addresses exposed to other members). The OutgoingEmail row is
+    the durable record, so delivery is retried by the queue worker, the
+    EmailQueueKickMiddleware, and the in-process scheduler even if the web
+    process dies mid-send.
+    """
+    from django.db import transaction
 
-    # Attach the report as PDF (falls back to the stored workbook only if
-    # PDF generation fails for some reason).
+    try:
+        report = (
+            OrganizationFundReport.objects
+            .select_related("prepared_by_user_id_FK")
+            .get(pk=report_id)
+        )
+    except OrganizationFundReport.DoesNotExist:
+        logger.exception("Fund report %s not found for background email", report_id)
+        return
+
+    if not report.file_path:
+        return
+
+    full_path = os.path.join(settings.MEDIA_ROOT, report.file_path)
+    if not os.path.exists(full_path):
+        return
+
+    # Build the PDF attachment once, save to a temp file so the queue worker
+    # can read it from disk during SMTP send.
     pdf_bytes = None
     try:
         pdf_bytes = _build_report_pdf_bytes(report)
     except Exception:
-        import logging
-        logging.getLogger(__name__).exception("PDF build failed for fund report %s", report.report_id_PK)
+        logger.exception("PDF build failed for fund report %s", report_id)
 
     if pdf_bytes:
+        import tempfile
         attachment_name = f"FR-{report.report_id_PK:05d}_{report.report_period}.pdf"
-        attachment_bytes = pdf_bytes
-        attachment_type = "application/pdf"
+        tmp_dir = os.path.join(settings.MEDIA_ROOT, "_tmp")
+        os.makedirs(tmp_dir, exist_ok=True)
+        tmp_path = os.path.join(tmp_dir, attachment_name)
+        with open(tmp_path, "wb") as f:
+            f.write(pdf_bytes)
+        attachments = [{
+            "path": tmp_path,
+            "name": attachment_name,
+            "mime": "application/pdf",
+        }]
     else:
-        try:
-            with open(full_path, "rb") as f:
-                attachment_bytes = f.read()
-            attachment_name = os.path.basename(report.file_path)
-            attachment_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        except OSError:
-            attachment_bytes = None
+        attachments = None
 
-    logo_data = None
-    logo_path = Path(settings.BASE_DIR) / "static" / "images" / "isu_caufa_official.png"
-    if logo_path.exists():
-        logo_data = logo_path.read_bytes()
+    period_label = report.report_period
+    report_type_label = format_report_type_label(report.report_type)
+    report_title = (report.report_title or "").strip()
+    report_heading = report_title or f"{report_type_label} Fund Report"
 
-    # Data privacy: send one email PER MEMBER so no recipient can see the
-    # other members' email addresses (nothing is exposed in To/Cc/Bcc).
-    import logging
-    sent = 0
+    context = {
+        "period": period_label,
+        "report_heading": report_heading,
+        "report_type": report_heading,
+        "prepared_by": report.prepared_by_user_id_FK.full_name if report.prepared_by_user_id_FK else "ISUCauFA, Inc.",
+    }
+
+    subject = f"ISUCauFA, Inc. {report_heading} - {period_label}"
+
+    # Collect member emails (one queue row per member for privacy).
+    members = Member.objects.exclude(
+        membership_status__iexact="Retired"
+    ).exclude(email__isnull=True).exclude(email__exact="")
+    recipient_emails = list(members.values_list("email", flat=True))
+
+    cleaned = []
+    seen = set()
     for email_addr in recipient_emails:
+        addr = str(email_addr or "").strip()
+        key = addr.lower()
+        if not addr or "@" not in addr or key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(addr)
+
+    if not cleaned:
+        return
+
+    def _queue_all():
+        from django.db import close_old_connections
+        close_old_connections()
         try:
-            msg = EmailMultiAlternatives(
-                subject=f"ISUCauFA, Inc. {report_type_label} Fund Report - {period_label}",
-                body=text_content,
-                to=[email_addr],
-            )
-            msg.attach_alternative(html_content, "text/html")
-            if attachment_bytes:
-                msg.attach(attachment_name, attachment_bytes, attachment_type)
-            if logo_data:
-                image = MIMEImage(logo_data)
-                image.add_header("Content-ID", "<logo_cid>")
-                image.add_header("Content-Disposition", "inline", filename="isu_caufa_official.png")
-                msg.attach(image)
-            msg.send(fail_silently=False)
-            sent += 1
-        except Exception as exc:
-            logging.getLogger(__name__).error("Failed to send fund report email to %s: %s", email_addr, exc)
-    return sent > 0
+            for email_addr in cleaned:
+                try:
+                    send_html_email_async(
+                        subject=subject,
+                        recipient_list=[email_addr],
+                        html_template="emails/fund_contribution_report.html",
+                        context=context,
+                        attachments=attachments,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to queue fund report email to %s", email_addr
+                    )
+        finally:
+            close_old_connections()
+            # Single flush after the whole fan-out so all queued rows drain
+            # over one serialized SMTP stream.
+            flush_email_queue_async()
+
+    try:
+        transaction.on_commit(_queue_all)
+    except Exception:
+        _queue_all()

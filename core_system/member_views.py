@@ -29,10 +29,12 @@ from core_system.constants.policy_constants import (
     get_death_aid_amount,
     get_membership_fee_amount,
     get_monthly_dues_amount,
+    is_exempt_from_monthly_dues,
     is_retired_member,
 )
 from core_system.constants.status_constants import Status
 from core_system.guards import require_officer_session
+from core_system.secure_upload import SecureUploadError
 from core_system.ledger_utils import (
     approved_member_assessments,
     build_member_assessment_breakdown,
@@ -149,7 +151,12 @@ def _compute_dues_summary(member: Member) -> dict:
             month = 1
             year += 1
 
-    outstanding_balance = round(float(get_monthly_dues_amount()) * unpaid_count, 2)
+    dues_exempt = is_exempt_from_monthly_dues(member)
+    outstanding_balance = (
+        0.0
+        if dues_exempt
+        else round(float(get_monthly_dues_amount()) * unpaid_count, 2)
+    )
     deduction_overview = member_deduction_overview(member)
     if deduction_overview is not None:
         # A member with final-approved salary-deduction months is measured by
@@ -442,6 +449,20 @@ def member_unpaid_months(request: HttpRequest):
     member, err = _get_member_from_session(request)
     if not member:
         return JsonResponse({"ok": False, "error": err}, status=400)
+
+    if is_exempt_from_monthly_dues(member):
+        return JsonResponse({
+            "ok": True,
+            "unpaid_months": [],
+            "total_unpaid": 0,
+            "covered_months": [],
+            "exempted_months": [],
+            "exempt_reason": (
+                "Retired members owe no monthly dues."
+                if is_retired_member(member)
+                else "Non-Teaching members are not part of monthly-due collection."
+            ),
+        })
 
     current_date = timezone.now().date()
 
@@ -1176,6 +1197,14 @@ def member_submit_payment(request: HttpRequest):
     if not payment_type or amount <= 0 or not payment_method:
         return JsonResponse({"ok": False, "error": "Missing required fields: payment_type, amount, payment_method"}, status=400)
 
+    if payment_type == "Monthly Dues" and is_exempt_from_monthly_dues(member):
+        reason = (
+            "Retired members owe no monthly dues."
+            if is_retired_member(member)
+            else "Non-Teaching members are not part of monthly-due collection; aid-fund assessments still apply."
+        )
+        return JsonResponse({"ok": False, "error": reason}, status=400)
+
     # Server-side amount enforcement (S20): members cannot submit arbitrary amounts.
     if payment_type == "Membership Fee":
         expected_fee = Decimal(str(get_membership_fee_amount()))
@@ -1665,34 +1694,17 @@ def member_claim_upload_proof(request: HttpRequest):
             status=400,
         )
 
-    # MIME and size validation (S13).
-    allowed_mime = {
-        "image/jpeg", "image/png", "image/webp", "image/gif",
-        "application/pdf",
-    }
-    if uploaded_file.content_type not in allowed_mime:
-        return JsonResponse(
-            {"ok": False, "error": "Only JPG, PNG, WebP, GIF, and PDF files are allowed."},
-            status=400,
+    try:
+        proof = _link_proof_to_record(
+            uploaded_file, claim, officer, document_type=claim_type,
         )
-    if uploaded_file.size > 10 * 1024 * 1024:
-        return JsonResponse(
-            {"ok": False, "error": "File size must not exceed 10MB."},
-            status=400,
+    except SecureUploadError as exc:
+        return proof_upload_blocked_response(
+            request, exc,
+            table=claim_type, record_id=claim_id,
+            actor=officer, member=member,
+            filename=uploaded_file.name,
         )
-
-    proof = SupportingProof(
-        content_object=claim,
-        file=uploaded_file,
-        file_name=uploaded_file.name,
-        file_type=uploaded_file.content_type or "",
-        uploaded_by=officer,
-    )
-    proof.save()
-
-    proof.file_sha256 = proof.compute_file_hash()
-    proof.row_signature = proof.compute_row_signature(proof.file_sha256, proof.object_id)
-    proof.save(update_fields=["file_sha256", "row_signature"])
 
     return JsonResponse({
         "ok": True,

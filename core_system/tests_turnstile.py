@@ -24,10 +24,24 @@ class TurnstileSecurityTests(SimpleTestCase):
         request = SimpleNamespace(get_host=lambda: "localhost:8000")
         self.assertTrue(is_turnstile_enabled(request))
 
-    @override_settings(TURNSTILE_SITE_KEY="site-key", TURNSTILE_SECRET_KEY="secret-key", TURNSTILE_REQUIRE_ON_LOCALHOST=True)
+    @override_settings(
+        TURNSTILE_SITE_KEY="site-key",
+        TURNSTILE_SECRET_KEY="secret-key",
+        TURNSTILE_REQUIRE_ON_LOCALHOST=True,
+        TURNSTILE_REQUIRE_ON_PRIVATE_NETWORK=False,
+    )
     def test_private_lan_ip_bypasses_turnstile(self):
         request = SimpleNamespace(get_host=lambda: "192.168.1.4:8000")
         self.assertFalse(is_turnstile_enabled(request))
+
+    @override_settings(
+        TURNSTILE_SITE_KEY="site-key",
+        TURNSTILE_SECRET_KEY="secret-key",
+        TURNSTILE_REQUIRE_ON_PRIVATE_NETWORK=True,
+    )
+    def test_private_lan_ip_requires_turnstile_when_configured(self):
+        request = SimpleNamespace(get_host=lambda: "192.168.1.4:8000")
+        self.assertTrue(is_turnstile_enabled(request))
 
     @override_settings(TURNSTILE_SITE_KEY="site-key", TURNSTILE_SECRET_KEY="secret-key")
     def test_public_domain_requires_turnstile(self):

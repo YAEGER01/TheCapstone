@@ -87,6 +87,14 @@
     return false;
   }
 
+  /* Attachments follow the same lock as the breakdown: once a month leaves
+     draft (or a rejected/returned month already has recorded rows), its
+     letter and sheet are evidence and cannot be added or removed. A wrong
+     file is fixed by recalling the month to draft, not by editing history. */
+  function maDocsLocked(a) {
+    return Boolean(a && !maIsEditable(a));
+  }
+
   let defaultMonthlyDue = 200;
   let defaultMedicalAid = 100;
   let defaultDeathAid = 500;
@@ -130,9 +138,23 @@
     return `${MONTH_NAMES[m - 1]} ${y}`;
   }
 
+  /* The month to record next: the month right after the latest saved
+     assessment, or the current month when nothing is saved yet. Dues are
+     recorded month by month, so the dropdown opens ready for the next one
+     instead of forcing the President to pick it every visit. */
+  function maNextMonthToRecord() {
+    const months = (latestAssessments || [])
+      .map((a) => String((a && a.month) || "").slice(0, 7))
+      .filter((v) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v))
+      .sort();
+    return months.length ? maShiftMonth(months[months.length - 1], 1) : maMonthValue(new Date());
+  }
+
   /* Build the Month dropdown: every month in range stays selectable.
      Picking a declared month loads its saved breakdown and attachments —
-     locked when already submitted, editable when still a draft. */
+     locked when already submitted, editable when still a draft. On first
+     load the next month to record is pre-selected automatically; later
+     reloads keep whichever month is currently open in the form. */
   function maPopulateMonthOptions() {
     const select = document.getElementById("ma-month");
     if (!select) return;
@@ -149,17 +171,22 @@
       if (afterLatest > end) end = afterLatest;
     }
 
-    const options = ['<option value="" disabled ' + (previous ? "" : "selected") + '>Select month…</option>'];
+    // Keep the open month across refreshes; otherwise start on the month
+    // after the latest saved assessment (e.g. June saved -> July selected).
+    const nextMonth = maNextMonthToRecord();
+    const chosen = previous && previous >= start && previous <= end ? previous : nextMonth;
+
+    const options = ['<option value="" disabled ' + (chosen ? "" : "selected") + '>Select month…</option>'];
     for (let v = start; v <= end; v = maShiftMonth(v, 1)) {
       const isTaken = taken.has(v);
-      options.push(`<option value="${v}" ${v === previous ? "selected" : ""}${isTaken ? ' data-taken="1"' : ""}>${maMonthLabel(v)}</option>`);
+      options.push(`<option value="${v}" ${v === chosen ? "selected" : ""}${isTaken ? ' data-taken="1"' : ""}>${maMonthLabel(v)}</option>`);
     }
     select.innerHTML = options.join("");
+    if (chosen) select.value = chosen;
     // Month range for the popup picker (same bounds as the dropdown had).
     maPickerRange = { start, end, taken };
     maRefreshPickerLabel();
     maBindPicker();
-    // No month is picked on load — the President chooses one explicitly.
   }
 
   function maRefreshPickerLabel() {
@@ -271,16 +298,19 @@
       const itemsBody = document.getElementById("ma-items-body");
       if (itemsBody) {
         itemsBody.innerHTML = "";
-        maAddItemRow("monthly_due", defaultMonthlyDue, 1);
+        // Pre-add the Monthly Due line with the same month selected, so the
+        // form opens ready to save the month shown in the dropdown.
+        maAddItemRow("monthly_due", defaultMonthlyDue, 1, null, raw);
       }
     }
 
     // Submitted months are view-only for the breakdown: the save buttons
-    // stand down and the item rows lock. Attachments stay manageable so a
-    // wrong scan can still be fixed. A month still awaiting the Treasurer
-    // can be recalled to draft for correction. A rejected/returned month
-    // with recorded deductions is frozen for the same reason — it belongs
-    // to the Treasurer's re-record queue, not to this form.
+    // stand down and the item rows lock. Their attachments lock too — the
+    // letter and sheet are evidence once the month leaves draft. A month
+    // still awaiting the Treasurer can be recalled to draft for correction.
+    // A rejected/returned month with recorded deductions is frozen for the
+    // same reason — it belongs to the Treasurer's re-record queue, not to
+    // this form.
     const locked = Boolean(existing && !maIsEditable(existing));
     const recallable = Boolean(existing && existing.status === "pending_treasurer");
     document.querySelectorAll(
@@ -306,15 +336,33 @@
   };
 
   /* ---------- attachments: stage now, upload when the month is saved ------
-     Picked or dropped images are held in the browser (dashed thumbnails) so
+     Picked or dropped files are held in the browser (dashed previews) so
      they can be attached BEFORE the deduction is saved. Saving — draft or
      submit — flushes them to the server automatically. */
   const maStagedDocs = {}; // month -> { request_letter: [{file, url}], deduction_sheet: [...] }
-  const DROP_PROMPT = "Drop image or click to choose · JPG, PNG, WEBP up to 10 MB · attaches when you save";
+  const DOC_FORMATS_LABEL = "JPG, PNG, WEBP, PDF, DOCX, XLSX, CSV";
+  const DROP_PROMPT = "Drop file or click to choose · " + DOC_FORMATS_LABEL + " up to 10 MB · attaches when you save";
+  const DOC_LOCKED_PROMPT = "Locked — this month is already submitted; attachments are read-only.";
 
   function maStagedFor(month) {
     if (!maStagedDocs[month]) maStagedDocs[month] = { request_letter: [], deduction_sheet: [] };
     return maStagedDocs[month];
+  }
+
+  /* Mirror the breakdown lock onto the two upload cards. Submitted months keep
+     their View links but lose the dropzone and Remove buttons, so an already
+     filed document cannot be silently detached from a finished transaction. */
+  function maApplyDocLock(locked) {
+    document.querySelectorAll("#president-monthly-assessment .ma-dropzone").forEach((zone) => {
+      const kind = zone.dataset.kind;
+      if (!kind) return;
+      zone.classList.toggle("ma-locked", locked);
+      zone.dataset.locked = locked ? "1" : "0";
+      const input = document.getElementById("ma-file-" + kind);
+      if (input) input.disabled = locked;
+      const text = document.getElementById("ma-dz-text-" + kind);
+      if (text) text.textContent = locked ? DOC_LOCKED_PROMPT : DROP_PROMPT;
+    });
   }
 
   window.maRefreshDocBlock = function maRefreshDocBlock() {
@@ -323,6 +371,8 @@
       ? latestAssessments.find((a) => String(a.month || "").slice(0, 7) === month)
       : null;
     const staged = maStagedFor(month);
+    const locked = maDocsLocked(match);
+    maApplyDocLock(locked);
     const slots = [
       ["ma-current-request_letter", "request_letter_images", "request_letter", "Request letter"],
       ["ma-current-deduction_sheet", "deduction_sheet_images", "deduction_sheet", "Deduction sheet"],
@@ -334,18 +384,22 @@
       const server = (match && match[listKey]) || [];
       const pending = staged[kind] || [];
       if (!server.length && !pending.length) { el.innerHTML = ""; return; }
-      const fileRow = (name, url, removeAction, pendingFile) => `
+      const fileRow = (name, url, removeAction, pendingFile) => {
+        const isImage = /\.(jpe?g|png|webp)$/i.test(String(name || "").split("?")[0]);
+        return `
         <div style="display:flex; align-items:center; gap:9px; width:100%; margin-top:6px; padding:7px 9px; border:1px solid #dbe3db; border-radius:7px; background:#fff; box-sizing:border-box;">
-          <span style="color:#1b5e20; font-size:0.95rem; flex:0 0 auto;"><i class="fa-regular fa-file-image"></i></span>
+          <span style="color:#1b5e20; font-size:0.95rem; flex:0 0 auto;"><i class="fa-regular ${isImage ? "fa-file-image" : "fa-file"}"></i></span>
           <span title="${esc(name)}" style="min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:0.78rem; color:#374151;">${esc(name)}${pendingFile ? ' <small style="color:#8a949e;">(ready to attach)</small>' : ""}</span>
           <a href="${url}" target="_blank" rel="noopener" style="border:1px solid #cfe0cf; border-radius:5px; padding:4px 9px; color:#1b5e20; background:#fff; font-size:0.72rem; font-weight:700; text-decoration:none;">View</a>
-          <button type="button" style="border:0; border-radius:5px; padding:4px 9px; color:#c62828; background:#ffebee; font-size:0.72rem; font-weight:700; cursor:pointer;" title="Remove file" onclick="${removeAction}">Remove</button>
+          ${removeAction ? `<button type="button" style="border:0; border-radius:5px; padding:4px 9px; color:#c62828; background:#ffebee; font-size:0.72rem; font-weight:700; cursor:pointer;" title="Remove file" onclick="${removeAction}">Remove</button>` : ""}
         </div>`;
-      const serverHtml = server.map((img) => fileRow(img.name || "Uploaded image", img.url, `maDeleteDocument(${img.id})`, false)).join("");
-      const stagedHtml = pending.map((item, idx) => fileRow(item.file?.name || "Selected image", item.url, `maRemoveStaged('${kind}', ${idx})`, true)).join("");
+      };
+      const serverHtml = server.map((img) => fileRow(img.name || "Uploaded file", img.url, locked ? "" : `maDeleteDocument(${img.id})`, false)).join("");
+      const stagedHtml = pending.map((item, idx) => fileRow(item.file?.name || "Selected file", item.url, locked ? "" : `maRemoveStaged('${kind}', ${idx})`, true)).join("");
       const parts = [];
       if (server.length) parts.push(`${server.length} attached`);
       if (pending.length) parts.push(`${pending.length} ready to attach on save`);
+      if (locked) parts.push("read-only");
       el.innerHTML = serverHtml + stagedHtml +
         `<span style="font-size:0.74rem; color:#8a949e;">${label}: ${parts.join(" · ")}</span>`;
     });
@@ -368,14 +422,14 @@
         headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRFToken": csrf },
       });
       const data = await resp.json();
-      if (!data.ok) { toast(data.error || "Failed to remove the image.", true); return; }
-      toast(data.message || "Image removed.", false);
+      if (!data.ok) { toast(data.error || "Failed to remove the file.", true); return; }
+      toast(data.message || "File removed.", false);
       await loadMonthlyAssessments();
       maRefreshDocBlock();
       maUpdateSubmitState();
     } catch (e) {
       console.error("Failed to remove attachment", e);
-      toast("Failed to remove the image.", true);
+      toast("Failed to remove the file.", true);
     }
   };
 
@@ -384,7 +438,7 @@
     if (el) el.textContent = text;
   }
 
-  const DOC_IMAGE_PATTERN = /\.(jpe?g|png|webp)$/i;
+  const DOC_FILE_PATTERN = /\.(jpe?g|png|webp|pdf|docx|xlsx|csv)$/i;
 
   /* ---------- duplicate-document guard (live, client-side) ----------
      The Request letter and the Deduction Sheet must be two DIFFERENT
@@ -464,15 +518,28 @@
   window.maStageImages = async function maStageImages(kind, files) {
     const month = (document.getElementById("ma-month") || {}).value || "";
     if (!month) { toast("Pick the month first.", true); return; }
-    const staged = maStagedFor(month);
     const match = latestAssessments.find((a) => String(a.month || "").slice(0, 7) === month);
+    if (maDocsLocked(match)) {
+      toast("This month is already submitted — attachments are read-only. Recall it to draft to change the files.", true);
+      return;
+    }
+    // The file dialog is only a hint — enforce the accepted formats here too,
+    // so a PDF/DOCX/XLSX/CSV pick from "All files" cannot fail only at upload.
+    const picked = Array.from(files || []);
+    const valid = picked.filter((file) => DOC_FILE_PATTERN.test(file.name));
+    const unsupported = picked.length - valid.length;
+    if (!valid.length) {
+      if (unsupported) toast(`Only ${DOC_FORMATS_LABEL} files are accepted.`, true);
+      return;
+    }
+    const staged = maStagedFor(month);
     const known = [];
     for (const k of ["request_letter", "deduction_sheet"]) {
       for (const item of staged[k]) known.push({ kind: k, print: item.print || "", sha: item.sha || "" });
     }
-    // Images already attached to this month (letter, sheet, deposit slips):
+    // Files already attached to this month (letter, sheet, deposit slips):
     // the server list carries each one's content hash, so a re-upload of a
-    // previously attached scan is refused here instead of colliding later.
+    // previously attached document is refused here instead of colliding later.
     const attached = match
       ? [...(match.request_letter_images || []), ...(match.deduction_sheet_images || []), ...(match.deposit_slips || [])]
       : [];
@@ -480,7 +547,7 @@
       known.push({ kind: "attached", print: "", sha: String(img.sha256 || "").toLowerCase() });
     }
     let accepted = 0;
-    for (const file of Array.from(files || [])) {
+    for (const file of valid) {
       const print = maFileFingerprint(file);
       const sha = (await maFileSha256(file)) || "";
       const clash = known.find(
@@ -488,9 +555,9 @@
       );
       if (clash) {
         if (clash.kind === "attached") {
-          toast(`${file.name} is already attached to ${maMonthLabel(month)} — remove the existing copy first or choose a different image.`, true);
+          toast(`${file.name} is already attached to ${maMonthLabel(month)} — remove the existing copy first or choose a different file.`, true);
         } else if (clash.kind === kind) {
-          toast(`${file.name} is already staged for the ${MA_KIND_LABELS[kind]} — the same scan cannot be attached twice.`, true);
+          toast(`${file.name} is already staged for the ${MA_KIND_LABELS[kind]} — the same file cannot be attached twice.`, true);
         } else {
           toast(`${file.name} is the same file as the one staged for the ${MA_KIND_LABELS[clash.kind]} — the Request letter and the Deduction Sheet must be two different documents.`, true);
         }
@@ -504,7 +571,11 @@
     maRefreshDocBlock();
     maUpdateSubmitState({ notify: true });
     if (accepted > 0) {
-      toast(`${accepted} image(s) ready — they attach when you save.`, accepted !== (files || []).length);
+      const skippedNote = unsupported ? ` ${unsupported} unsupported file(s) skipped.` : "";
+      toast(
+        `${accepted} file(s) ready — they attach when you save.${skippedNote}`,
+        accepted !== valid.length || Boolean(unsupported)
+      );
     }
   };
 
@@ -525,7 +596,7 @@
         toast(`Failed to upload ${file.name} (server error ${resp.status}).`, true);
         return false;
       }
-      // 409 = duplicate image (same content already attached to this month).
+      // 409 = duplicate file (same content already attached to this month).
       if (!data.ok) { toast(data.error || `Failed to upload ${file.name}.`, true); return false; }
       return true;
     } catch (e) {
@@ -536,7 +607,7 @@
   }
 
   /* Called right after a successful save: the month now exists on the
-     server, so every staged image for it can be uploaded. */
+     server, so every staged file for it can be uploaded. */
   window.maFlushStagedDocs = async function maFlushStagedDocs(month) {
     const staged = maStagedFor(month);
     const total = staged.request_letter.length + staged.deduction_sheet.length;
@@ -552,17 +623,23 @@
     } catch (e) { console.error(e); }
     if (!assessmentId) { toast("Could not find the saved month for the attachments.", true); return; }
 
-    setDropzoneText("request_letter", `Attaching ${total} image(s)…`);
-    setDropzoneText("deduction_sheet", `Attaching ${total} image(s)…`);
+    setDropzoneText("request_letter", `Attaching ${total} file(s)…`);
+    setDropzoneText("deduction_sheet", `Attaching ${total} file(s)…`);
     let ok = 0;
     for (const kind of ["request_letter", "deduction_sheet"]) {
       for (const item of staged[kind]) {
         const done = await maUploadFileToAssessment(assessmentId, kind, item.file);
-        if (done) ok += 1;
+        if (!done) {
+          throw new Error(
+            "An attachment could not be uploaded. The deduction was not submitted; " +
+            "correct the duplicate or invalid file and try again (recall the month to draft if it was already submitted)."
+          );
+        }
+        ok += 1;
       }
     }
     delete maStagedDocs[month];
-    toast(`Attached ${ok} of ${total} image(s) for ${maMonthLabel(month)}.`, ok !== total);
+    toast(`Attached ${ok} of ${total} file(s) for ${maMonthLabel(month)}.`, ok !== total);
     setDropzoneText("request_letter", DROP_PROMPT);
     setDropzoneText("deduction_sheet", DROP_PROMPT);
   };
@@ -576,11 +653,15 @@
       zone.addEventListener("drop", (e) => {
         e.preventDefault();
         zone.classList.remove("ma-dragover");
+        if (zone.dataset.locked === "1") {
+          toast("This month is already submitted — attachments are read-only.", true);
+          return;
+        }
         const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-        const images = files.filter((f) => DOC_IMAGE_PATTERN.test(f.name));
-        const rejected = files.length - images.length;
-        if (rejected > 0) toast(`${rejected} file(s) skipped — only JPG, PNG and WEBP images are accepted.`, true);
-        if (images.length) maStageImages(kind, images);
+        const filesAllowed = files.filter((f) => DOC_FILE_PATTERN.test(f.name));
+        const rejected = files.length - filesAllowed.length;
+        if (rejected > 0) toast(`${rejected} file(s) skipped — only ${DOC_FORMATS_LABEL} files are accepted.`, true);
+        if (filesAllowed.length) maStageImages(kind, filesAllowed);
       });
     });
   }
@@ -980,19 +1061,29 @@
     const row = select.closest(".ma-item-row");
     if (!row) return;
     maApplySpecifyControl(row, select.value);
-    // Auto-fill the policy default amount when the purpose changes and the
-    // amount is still empty/zero — e.g. picking Medical Aid Fund fills the
-    // configured benefit instead of leaving 0.00. Typed amounts are kept.
+    // Auto-render the policy amount when the purpose changes. A blank/zero
+    // amount is filled with the new purpose's policy default; an amount that
+    // still matches the previous purpose's default is refreshed too, so
+    // switching Monthly Due (100) to Medical Aid Fund shows the configured
+    // 500 instead of leaving the old monthly-due amount behind. Manually
+    // typed amounts are preserved.
     const amtInput = row.querySelector(".ma-item-amount");
     const purposeDefaults = {
       monthly_due: defaultMonthlyDue,
       medical_aid_fund: defaultMedicalAid,
       death_aid_fund: defaultDeathAid,
     };
-    if (amtInput && (amtInput.value === "" || parseFloat(amtInput.value) === 0) && purposeDefaults[select.value] != null) {
-      amtInput.value = purposeDefaults[select.value];
+    const nextDefault = purposeDefaults[select.value];
+    const prevDefault = purposeDefaults[row.dataset.maPurpose || ""];
+    const amount = amtInput ? parseFloat(amtInput.value) : NaN;
+    const blankOrZero = Boolean(amtInput) && (amtInput.value === "" || amount === 0);
+    const stillPolicyDefault = Boolean(amtInput) && prevDefault != null
+      && Number.isFinite(amount) && Math.abs(amount - prevDefault) < 0.005;
+    if (amtInput && nextDefault != null && (blankOrZero || stillPolicyDefault)) {
+      amtInput.value = nextDefault;
       maComputeTotal();
     }
+    row.dataset.maPurpose = select.value;
     // Switching purposes clears external mode except death<->other.
     const purpose = select.value || "";
     if (!maExternalAllowed(purpose) && row.dataset.external === "1") {
@@ -1052,6 +1143,9 @@
         ? `<span class="ma-legacy-badge" title="This purpose was retired. The line stays on the record as history and cannot be changed." style="font-size:0.7rem;font-weight:600;letter-spacing:0.03em;text-transform:uppercase;color:#78909c;text-align:center;white-space:nowrap;align-self:center;">locked</span>`
         : `<button type="button" class="ma-remove-btn" title="Remove this item" onclick="this.closest('.ma-item-row').remove(); maComputeTotal();">&times;</button>`}`;
     body.appendChild(row);
+    // Remember the purpose so the next change can tell an untouched policy
+    // amount apart from a manually typed one.
+    row.dataset.maPurpose = purpose || "monthly_due";
     if (!document.getElementById("ma-campus-list")) {
       const dl = document.createElement("datalist");
       dl.id = "ma-campus-list";
@@ -1186,6 +1280,35 @@
     maUpdateSubmitState();
   };
 
+  /* Re-read the policy amounts after the President edits them on the
+     Policy Constants page. Besides updating the cached defaults, refresh any
+     row still showing its old auto-rendered amount so the form reflects the
+     newly saved policy immediately (manually typed amounts are left alone). */
+  window.maRefreshPolicyDefaults = async function maRefreshPolicyDefaults() {
+    const previous = {
+      monthly_due: defaultMonthlyDue,
+      medical_aid_fund: defaultMedicalAid,
+      death_aid_fund: defaultDeathAid,
+    };
+    await window.loadMonthlyAssessments();
+    const current = {
+      monthly_due: defaultMonthlyDue,
+      medical_aid_fund: defaultMedicalAid,
+      death_aid_fund: defaultDeathAid,
+    };
+    document.querySelectorAll("#ma-items-body .ma-item-row").forEach((row) => {
+      const purpose = row.querySelector(".ma-item-purpose")?.value || "";
+      const amtInput = row.querySelector(".ma-item-amount");
+      if (!amtInput || previous[purpose] == null || current[purpose] == null) return;
+      const amount = parseFloat(amtInput.value);
+      const stillOldDefault = Number.isFinite(amount) && Math.abs(amount - previous[purpose]) < 0.005;
+      if (stillOldDefault && Math.abs(current[purpose] - previous[purpose]) >= 0.005) {
+        amtInput.value = current[purpose];
+      }
+    });
+    maComputeTotal();
+  };
+
   window.maSaveAssessment = async function maSaveAssessment(draft = false) {
     const month = (document.getElementById("ma-month") || {}).value || "";
     const rows = [...document.querySelectorAll("#ma-items-body .ma-item-row")];
@@ -1239,15 +1362,15 @@
       if (!staged.request_letter.length && !(monthMatch && monthMatch.has_request_letter)) missing.push("request letter");
       if (!staged.deduction_sheet.length && !(monthMatch && monthMatch.has_deduction_sheet)) missing.push("deducted amount sheet");
       if (missing.length) {
-        toast(`Attach the ${missing.join(" and ")} image(s) before submitting.`, true);
+        toast(`Attach the ${missing.join(" and ")} file(s) before submitting.`, true);
         return;
       }
       const totalAmount = items.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0);
-      const imageCount = staged.request_letter.length + staged.deduction_sheet.length;
+      const fileCount = staged.request_letter.length + staged.deduction_sheet.length;
       const proceed = await SimpleModal.confirm(
         `Submit the deduction for ${maMonthLabel(month)}? ` +
           `${items.length} item(s) totalling ${PESO(totalAmount)} per member` +
-          (imageCount ? `, plus ${imageCount} image(s) to attach` : "") +
+          (fileCount ? `, plus ${fileCount} file(s) to attach` : "") +
           ". The Treasurer will be notified.",
         { title: "Submit Deduction", okText: "Yes, submit", cancelText: "Cancel" }
       );
@@ -1270,18 +1393,22 @@
       }
       if (!data.ok) { toast(data.error || "Failed to save.", true); return; }
       toast(data.message || "Deduction saved.", false);
-      await maFlushStagedDocs(month);
-      await loadMonthlyAssessments();
-      // Move the form to the next open (not yet declared) month so the saved
-      // one is not accidentally re-submitted.
-      const monthSelect = document.getElementById("ma-month");
-      const nextOpen = [...(monthSelect?.options || [])].find(
-        (o) => o.value && !o.dataset.taken
-      );
-      if (nextOpen && monthSelect.value !== nextOpen.value) {
-        monthSelect.value = nextOpen.value;
+      try {
+        await maFlushStagedDocs(month);
+      } catch (attachmentError) {
+        toast(attachmentError.message || "Attachments could not be uploaded. Submission stopped.", true);
+        await loadMonthlyAssessments();
+        maSetMonthValue(month);
         maMonthChanged();
-      } else if (monthSelect.value) {
+        return;
+      }
+      await loadMonthlyAssessments();
+      // Move the form to the next month after the latest saved assessment
+      // (e.g. June saved -> July) so the saved month is not accidentally
+      // re-submitted and the monthly sequence keeps moving forward.
+      const monthSelect = document.getElementById("ma-month");
+      if (monthSelect) {
+        maSetMonthValue(maNextMonthToRecord());
         maMonthChanged();
       }
     } catch (e) {
@@ -1343,7 +1470,7 @@
 
       maSetMonthValue((a.month || "").slice(0, 7));
       // Run the full month-switch so the lock state, totals and the
-      // already-attached images all refresh — not just the item rows.
+      // already-attached files all refresh — not just the item rows.
       maMonthChanged();
 
       const detailPanel = document.getElementById("ma-detail-panel");
@@ -1762,13 +1889,13 @@
               <div>
                 <strong style="display:inline-block; margin-right:4px;">Request Letter (ISUCauFA):</strong>
                 ${(a.request_letter_images || []).length
-                  ? a.request_letter_images.map((img, i) => `<a href="${img.url}" target="_blank" rel="noopener" style="color:#1565c0; text-decoration:underline; font-weight:600;">Image ${i + 1}</a>`).join(" · ")
+                  ? a.request_letter_images.map((img, i) => `<a href="${img.url}" target="_blank" rel="noopener" style="color:#1565c0; text-decoration:underline; font-weight:600;">File ${i + 1}</a>`).join(" · ")
                   : '<span style="color:#757575;">not attached</span>'}
               </div>
               <div>
                 <strong style="display:inline-block; margin-right:4px;">Deducted Amount Sheet:</strong>
                 ${(a.deduction_sheet_images || []).length
-                  ? a.deduction_sheet_images.map((img, i) => `<a href="${img.url}" target="_blank" rel="noopener" style="color:#1565c0; text-decoration:underline; font-weight:600;">Image ${i + 1}</a>`).join(" · ")
+                  ? a.deduction_sheet_images.map((img, i) => `<a href="${img.url}" target="_blank" rel="noopener" style="color:#1565c0; text-decoration:underline; font-weight:600;">File ${i + 1}</a>`).join(" · ")
                   : '<span style="color:#757575;">not attached</span>'}
               </div>
             </div>

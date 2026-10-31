@@ -9,10 +9,11 @@ from django.utils import timezone
 from core_system.auth_utils import create_access_session, hash_password
 from core_system.constants.policy_constants import is_retired_member
 from core_system.models import AssessmentItem, Member, MonthlyAssessment, OfficerUser
+from core_system.officer_pin import setup_action_pin
 
 
 class DuesClassificationRulesTests(TestCase):
-    """Teaching pays everything; Retired owes nothing but keeps their record."""
+    """Teaching pays everything; Non-Teaching pays aid only; Retired owes nothing."""
 
     def _login_treasurer(self):
         officer = OfficerUser.objects.create(
@@ -23,6 +24,7 @@ class DuesClassificationRulesTests(TestCase):
             account_status="Active",
             mfa_enabled=False,
         )
+        setup_action_pin(officer=officer, pin="5793")
         session, token = create_access_session(
             officer=officer,
             ip_address="127.0.0.1",
@@ -74,6 +76,7 @@ class DuesClassificationRulesTests(TestCase):
         officer = self._login_treasurer()
         assessment, dues, aid = self._make_assessment(officer)
         teaching = self._make_member("Teach Member", "teach.rules@isu.edu.ph", "Teaching")
+        non_teaching = self._make_member("Staff Member", "staff.rules@isu.edu.ph", "Non-Teaching")
         retired = self._make_member("Retired Member", "retired.rules@isu.edu.ph", "Retired")
 
         response = self.client.get(
@@ -83,6 +86,11 @@ class DuesClassificationRulesTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content[:500])
         by_id = {m["member_id"]: m for m in response.json()["members"]}
         self.assertEqual(by_id[teaching.member_id_PK]["expected_total"], 150.0)
+        self.assertTrue(by_id[teaching.member_id_PK]["dues_required"])
+        # Non-Teaching is excluded from monthly dues but still owes the aid
+        # fund line (50.00) in the assessment.
+        self.assertEqual(by_id[non_teaching.member_id_PK]["expected_total"], 50.0)
+        self.assertFalse(by_id[non_teaching.member_id_PK]["dues_required"])
         # Retired stays listed (record kept) but owes nothing.
         self.assertEqual(by_id[retired.member_id_PK]["expected_total"], 0.0)
 
@@ -95,6 +103,7 @@ class DuesClassificationRulesTests(TestCase):
             reverse("treasurer_record_monthly_deductions"),
             data=json.dumps({
                 "assessment_id": assessment.assessment_id_PK,
+                "action_pin": "5793",
                 "members": [{"member_id": member.member_id_PK, "actual_deduction": "100.00"}],
             }),
             content_type="application/json",
@@ -113,6 +122,13 @@ class DuesClassificationRulesTests(TestCase):
         rows = {m["email"]: m for m in response.json()["members"]}
         self.assertEqual(rows["prof.emeritus@isu.edu.ph"]["classification"], "Retired")
 
+    def test_non_teaching_is_a_valid_classification(self):
+        from core_system.treasurer_views import _parse_classification
+
+        self.assertIn("Non-Teaching", dict(Member.MEMBER_CLASSIFICATION_CHOICES))
+        self.assertEqual(_parse_classification("Non-Teaching"), "Non-Teaching")
+        self.assertEqual(_parse_classification("bogus"), Member.CLASSIFICATION_TEACHING)
+
     def test_is_retired_member_covers_status_and_classification(self):
         class Fake:
             def __init__(self, status, classification):
@@ -122,6 +138,7 @@ class DuesClassificationRulesTests(TestCase):
         self.assertTrue(is_retired_member(Fake("Retired", "Teaching")))
         self.assertTrue(is_retired_member(Fake("Permanent", "Retired")))
         self.assertFalse(is_retired_member(Fake("Permanent", "Teaching")))
+        self.assertFalse(is_retired_member(Fake("Permanent", "Non-Teaching")))
 
     def test_partial_payment_leaves_remaining_outstanding(self):
         # A member who pays less than the assessment keeps the difference as
@@ -154,6 +171,7 @@ class DuesClassificationRulesTests(TestCase):
             reverse("treasurer_record_monthly_deductions"),
             data=json.dumps({
                 "assessment_id": assessment.assessment_id_PK,
+                "action_pin": "5793",
                 "members": [{
                     "member_id": member.member_id_PK,
                     "actual_deduction": "80.00",
@@ -171,3 +189,59 @@ class DuesClassificationRulesTests(TestCase):
         ma = MemberAssessment.objects.get(assessment_id_FK=assessment, member_id_FK=member)
         self.assertEqual(float(ma.actual_deduction), 80.0)
         self.assertEqual(float(ma.outstanding_balance), 120.0)
+
+    def test_non_teaching_record_accepts_aid_only(self):
+        from core_system.models import MemberAssessment
+
+        officer = self._login_treasurer()
+        assessment, dues, aid = self._make_assessment(officer)
+        member = self._make_member("Staff Payer", "staff.payer@isu.edu.ph", "Non-Teaching")
+
+        response = self.client.post(
+            reverse("treasurer_record_monthly_deductions"),
+            data=json.dumps({
+                "assessment_id": assessment.assessment_id_PK,
+                "action_pin": "5793",
+                "members": [{
+                    "member_id": member.member_id_PK,
+                    "actual_deduction": "50.00",
+                    "item_amounts": [
+                        {"item_id": dues.item_id_PK, "amount": "0.00"},
+                        {"item_id": aid.item_id_PK, "amount": "50.00"},
+                    ],
+                }],
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content[:500])
+        ma = MemberAssessment.objects.get(
+            assessment_id_FK=assessment, member_id_FK=member
+        )
+        self.assertEqual(float(ma.standard_assessment), 50.0)
+        self.assertEqual(float(ma.actual_deduction), 50.0)
+        self.assertEqual(float(ma.outstanding_balance), 0.0)
+
+    def test_non_teaching_cannot_allocate_to_monthly_due(self):
+        officer = self._login_treasurer()
+        assessment, dues, aid = self._make_assessment(officer)
+        member = self._make_member("Staff No Dues", "staff.nodues@isu.edu.ph", "Non-Teaching")
+
+        response = self.client.post(
+            reverse("treasurer_record_monthly_deductions"),
+            data=json.dumps({
+                "assessment_id": assessment.assessment_id_PK,
+                "action_pin": "5793",
+                "members": [{
+                    "member_id": member.member_id_PK,
+                    "actual_deduction": "100.00",
+                    "item_amounts": [
+                        {"item_id": dues.item_id_PK, "amount": "100.00"},
+                    ],
+                }],
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400, response.content[:500])
+        self.assertIn("exceeds", response.json()["error"].lower())

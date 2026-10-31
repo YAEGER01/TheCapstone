@@ -45,7 +45,14 @@
     return `<span style="background:${bg};color:${fg};padding:2px 10px;border-radius:12px;font-size:0.72rem;font-weight:600;">${label}</span>`;
   }
 
-  const state = { assessmentId: null, members: [], departmentsCache: [], deptFilter: null };
+  const state = {
+    assessmentId: null,
+    members: [],
+    departmentsCache: [],
+    deptFilter: null,
+    selectedNotifyIds: new Set(),
+    unpaidOnly: false,
+  };
 
   // Members of the active department filter who must be notified
   // (outstanding balance > 0).
@@ -54,6 +61,14 @@
       ? state.members.filter((m) => m.department === state.deptFilter)
       : state.members;
     return members.filter((m) => m.outstanding > 0);
+  }
+
+  // Drop selection entries that are no longer part of the active month/filter.
+  function pruneSelection() {
+    const activeIds = new Set(state.members.map((m) => m.member_id));
+    for (const id of state.selectedNotifyIds) {
+      if (!activeIds.has(id)) state.selectedNotifyIds.delete(id);
+    }
   }
 
   window.loadDeductionCompliance = async function loadDeductionCompliance() {
@@ -184,6 +199,8 @@ const summary = document.getElementById("mdhm-summary");
     }
     let members = state.members;
     if (state.deptFilter) members = members.filter((m) => m.department === state.deptFilter);
+    if (state.unpaidOnly) members = members.filter((m) => m.outstanding > 0);
+    pruneSelection();
     const emptyMessage = state.deptFilter
       ? `No members recorded for ${esc(state.deptFilter)} this month.`
       : "No members yet.";
@@ -199,7 +216,7 @@ const summary = document.getElementById("mdhm-summary");
     mdhmPage = Math.min(Math.max(mdhmPage, 1), pageCount);
     const pageMembers = members.slice((mdhmPage - 1) * MDHM_PAGE_SIZE, mdhmPage * MDHM_PAGE_SIZE);
     tbody.innerHTML = pageMembers.map((m) => `<tr data-member-id="${m.member_id}" data-outstanding="${m.outstanding}" ${m.outstanding > 0 ? 'style="background:#fff8f8;"' : ""}>
-        <td style="padding:5px 8px; text-align:center;">${m.outstanding > 0 ? '<input type="checkbox" class="mdhm-check" onchange="mdhmUpdateNotify()" />' : "—"}</td>
+        <td style="padding:5px 8px; text-align:center;">${m.outstanding > 0 ? '<input type="checkbox" class="mdhm-check" onchange="mdhmToggleMember(' + m.member_id + ', this.checked)" ' + (state.selectedNotifyIds.has(m.member_id) ? 'checked' : '') + ' />' : "—"}</td>
         <td style="padding:5px 8px;">${esc(m.member_name)}</td>
         <td style="padding:5px 8px;">${esc(m.department)}</td>
         <td style="padding:5px 8px;">${statusBadge(m.status)}</td>
@@ -208,11 +225,6 @@ const summary = document.getElementById("mdhm-summary");
       </tr>`).join("");
     if (pager && typeof UniPager !== "undefined") {
       pager.innerHTML = UniPager.html(mdhmPage, pageCount, "window.__mdhmGoPage(PAGE)", UniPager.count(mdhmPage, MDHM_PAGE_SIZE, members.length));
-    }
-    // A department click pre-selects everyone who needs the notification —
-    // the Auditor only has to press "Send Dues Reminder".
-    if (state.deptFilter) {
-      document.querySelectorAll("#mdhm-members-body .mdhm-check").forEach((cb) => { cb.checked = true; });
     }
     renderDeptFilterBanner();
     mdhmUpdateNotify();
@@ -229,6 +241,11 @@ const summary = document.getElementById("mdhm-summary");
     const name = dept && dept.department;
     if (!name) return;
     state.deptFilter = state.deptFilter === name ? null : name;
+    state.unpaidOnly = Boolean(state.deptFilter);
+    state.selectedNotifyIds.clear();
+    if (state.deptFilter) {
+      membersNeedingNotify().forEach((m) => state.selectedNotifyIds.add(m.member_id));
+    }
     state.scrollPending = Boolean(state.deptFilter);
     mdhmPage = 1;
     loadDeductionCompliance();
@@ -236,7 +253,17 @@ const summary = document.getElementById("mdhm-summary");
 
   window.mdhmClearDeptFilter = function mdhmClearDeptFilter() {
     state.deptFilter = null;
+    state.unpaidOnly = false;
+    state.selectedNotifyIds.clear();
     state.scrollPending = false;
+    mdhmPage = 1;
+    loadDeductionCompliance();
+  };
+
+  window.mdhmToggleUnpaidOnly = function mdhmToggleUnpaidOnly() {
+    state.unpaidOnly = !state.unpaidOnly;
+    const btn = document.getElementById("mdhm-unpaid-only");
+    if (btn) btn.innerHTML = "Unpaid Only <span style='" + (state.unpaidOnly ? "font-weight:bold;color:#1b5e20" : "color:#8a949e") + "'>" + (state.unpaidOnly ? "on" : "off") + "</span>";
     mdhmPage = 1;
     loadDeductionCompliance();
   };
@@ -320,6 +347,8 @@ const summary = document.getElementById("mdhm-summary");
   window.mdhmSelectAssessment = function mdhmSelectAssessment(id) {
     state.assessmentId = id || null;
     state.deptFilter = null;
+    state.unpaidOnly = false;
+    state.selectedNotifyIds.clear();
     loadDeductionCompliance();
   };
 
@@ -328,20 +357,32 @@ const summary = document.getElementById("mdhm-summary");
   };
 
   window.mdhmToggleAll = function mdhmToggleAll(master) {
-    document.querySelectorAll("#mdhm-members-body .mdhm-check").forEach((cb) => { cb.checked = master; });
+    membersNeedingNotify().forEach((m) => {
+      if (master) state.selectedNotifyIds.add(m.member_id);
+      else state.selectedNotifyIds.delete(m.member_id);
+    });
+    mdhmUpdateNotify();
+  };
+
+  window.mdhmToggleMember = function mdhmToggleMember(memberId, checked) {
+    if (checked) state.selectedNotifyIds.add(memberId);
+    else state.selectedNotifyIds.delete(memberId);
     mdhmUpdateNotify();
   };
 
   window.mdhmUpdateNotify = function mdhmUpdateNotify() {
-    let count = 0, outstanding = 0;
-    document.querySelectorAll("#mdhm-members-body tr").forEach((row) => {
-      const cb = row.querySelector(".mdhm-check");
-      if (!cb || !cb.checked) return;
-      count += 1;
-      outstanding += Number(row.dataset.outstanding) || 0;
+    const selected = [];
+    state.selectedNotifyIds.forEach((id) => {
+      const m = state.members.find((x) => x.member_id === id);
+      if (m) selected.push(m);
     });
+    const count = selected.length;
+    const outstanding = selected.reduce((s, m) => s + (Number(m.outstanding) || 0), 0);
     if (document.getElementById("mdhm-selected-count")) document.getElementById("mdhm-selected-count").textContent = count;
     if (document.getElementById("mdhm-selected-outstanding")) document.getElementById("mdhm-selected-outstanding").textContent = PESO(outstanding);
+    const unpaidCount = membersNeedingNotify().length;
+    const unpaidLabel = document.getElementById("mdhm-unpaid-count");
+    if (unpaidLabel) unpaidLabel.textContent = `(${unpaidCount})`;
     const btn = document.getElementById("mdhm-notify-btn");
     if (btn) btn.disabled = count === 0;
   };
@@ -353,10 +394,10 @@ const summary = document.getElementById("mdhm-summary");
       return;
     }
     const selected = [];
-    document.querySelectorAll("#mdhm-members-body tr").forEach((row) => {
-      const cb = row.querySelector(".mdhm-check");
-      if (cb && cb.checked && Number(row.dataset.outstanding) > 0) {
-        selected.push({ id: Number(row.dataset.memberId), outstanding: Number(row.dataset.outstanding) });
+    state.selectedNotifyIds.forEach((id) => {
+      const m = state.members.find((x) => x.member_id === id);
+      if (m && Number(m.outstanding) > 0) {
+        selected.push({ id: Number(m.member_id), outstanding: Number(m.outstanding) });
       }
     });
     const zeroSelected = document.querySelectorAll("#mdhm-members-body .mdhm-check:checked").length - selected.length;

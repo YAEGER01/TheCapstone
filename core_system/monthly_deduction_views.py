@@ -17,6 +17,7 @@ or fund-ledger flow.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -33,6 +34,8 @@ from core_system.constants.policy_constants import (
     get_death_aid_amount,
     get_medical_aid_contribution_amount,
     get_monthly_dues_amount,
+    is_exempt_from_monthly_dues,
+    is_retired_member,
 )
 from core_system.aid_setaside import (
     book_member_fund_rows,
@@ -75,16 +78,17 @@ from core_system.shared_view_utils import _record_audit_trail, resolve_officer_f
 CENT = Decimal("0.01")
 ACTIVE_MEMBERSHIP_STATUSES = ["Permanent", "Temporary"]
 
-# Scanned documents the President attaches to an assessment: the signed
-# ISUCauFA request letter and the source deducted-amount sheet. Images only
-# so the Treasurer and Auditor can view them directly in the browser.
+# Documents the President attaches to an assessment: the signed ISUCauFA
+# request letter and the source deducted-amount sheet. Images and office
+# documents are accepted (PDF, DOCX, XLSX, CSV); the secure-upload validator
+# sniffs the bytes so a renamed executable is still rejected.
 ASSESSMENT_DOC_KINDS = ("request_letter", "deduction_sheet")
 # Treasurer's bank deposit slip: uploaded only via the deposit endpoint (not
 # the President's document uploader), images or PDF, and kept forever even
 # when the deposit is invalidated — immutable evidence of what was filed.
 DEPOSIT_SLIP_KIND = "deposit_slip"
 DEPOSIT_SLIP_ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
-DOC_ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+DOC_ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "pdf", "docx", "xlsx", "csv"}
 DOC_MAX_BYTES = 10 * 1024 * 1024
 
 # Words that belong to a multi-word surname ("Juan Dela Cruz" -> "DELA CRUZ, Juan").
@@ -183,10 +187,10 @@ def _serialize_item(item: AssessmentItem) -> dict:
 
 
 def _assessment_images(assessment: MonthlyAssessment) -> dict:
-    """Attached scan images grouped by kind, oldest first.
+    """Attached files grouped by kind, oldest first.
 
     ``sha256`` travels with each entry so the President's form can refuse a
-    re-upload of an already-attached scan the moment it is picked, instead
+    re-upload of an already-attached file the moment it is picked, instead
     of colliding at upload time.
     """
     grouped = {kind: [] for kind in (*ASSESSMENT_DOC_KINDS, DEPOSIT_SLIP_KIND)}
@@ -428,10 +432,10 @@ def _allocate_funds(funds: Decimal, items, required_fn=None) -> tuple[list[tuple
 def _catchup_eligible_filter() -> Q:
     """Members who can owe catch-up dues (By-Laws classification rules).
 
-    Retired members owe nothing, so they never belong in the catch-up
-    workflow.
+    Retired members owe nothing and Non-Teaching members owe no monthly
+    dues, so neither belongs in the monthly catch-up workflow.
     """
-    return ~Q(member_classification="Retired") & ~Q(
+    return ~Q(member_classification__in=["Retired", "Non-Teaching"]) & ~Q(
         membership_status="Retired"
     )
 
@@ -489,18 +493,13 @@ def _is_catchup_obligation(joined, month_start, assessment_status, member=None) 
     Mirrors _catchup_window_keys: Jan of join year .. join month inclusive
     (empty for January joiners when nothing was charged yet), plus the
     current dues container through the backend frontier — and only while not
-    final-approved. Retired members are never catch-up (they owe no monthly
-    dues), so their unpaid months stay "outstanding".
+    final-approved. Retired and Non-Teaching members are never catch-up (they
+    owe no monthly dues), so any unpaid aid months stay "outstanding".
     """
     if assessment_status == MonthlyAssessment.STATUS_FINAL_APPROVED:
         return False
-    if member is not None:
-        classification = (getattr(member, "member_classification", "") or "Teaching")
-        is_retired = classification == "Retired" or (
-            getattr(member, "membership_status", "") or ""
-        ) == "Retired"
-        if is_retired:
-            return False
+    if member is not None and is_exempt_from_monthly_dues(member):
+        return False
     if not joined or not month_start:
         return False
     try:
@@ -788,6 +787,8 @@ def _unpaid_months_by_member(exclude_assessment: MonthlyAssessment | None = None
         joined = member.date_joined
         if joined and due.month < date(joined.year, 1, 1):
             continue
+        if is_exempt_from_monthly_dues(member):
+            continue
         amount = Decimal(str(due.amount or 0)).quantize(CENT)
         if amount <= Decimal("0.004"):
             continue
@@ -1006,6 +1007,22 @@ def _president_can_edit_breakdown(assessment: MonthlyAssessment) -> bool:
     ):
         return not assessment.member_assessments.exists()
     return False
+
+
+def _president_can_upload_assessment_documents(assessment: MonthlyAssessment) -> bool:
+    """Whether the President may attach files to this month.
+
+    Normally documents follow the breakdown lock. The one exception is the
+    brief ``pending_treasurer`` window immediately after a submit: the save
+    endpoint flips the status first, then the browser flushes the files that
+    were staged before submitting, so uploads must stay open until the
+    Treasurer records the first member row. Deletion is stricter and uses
+    ``_president_can_edit_breakdown`` — once a month is submitted, filed
+    evidence cannot be detached without recalling it to draft.
+    """
+    if assessment.status == MonthlyAssessment.STATUS_PENDING_TREASURER:
+        return not assessment.member_assessments.exists()
+    return _president_can_edit_breakdown(assessment)
 
 
 @require_GET
@@ -1478,12 +1495,13 @@ def president_monthly_assessment_detail(request: HttpRequest, assessment_id: int
 
 @require_POST
 def president_upload_assessment_documents(request: HttpRequest, assessment_id: int):
-    """Attach scanned images of the request letter / deducted amount sheet.
+    """Attach the request letter / deducted amount sheet files.
 
     Multipart form: repeat the `request_letter` and/or `deduction_sheet`
     fields — every file in each group is stored, so a multi-page scan can be
-    attached as several images. Images only (JPG/PNG/WEBP); uploading adds to
-    the month's set (individual images can be removed afterwards).
+    attached as several files. Images and office documents are accepted
+    (JPG/PNG/WEBP, PDF, DOCX, XLSX, CSV). Uploading adds to the month's set;
+    individual files can be removed while the month is still editable.
     """
     guard = require_role(request, role="President")
     if guard is not None:
@@ -1497,9 +1515,18 @@ def president_upload_assessment_documents(request: HttpRequest, assessment_id: i
     if assessment is None:
         return JsonResponse({"ok": False, "error": "Assessment not found."}, status=404)
 
+    if not _president_can_upload_assessment_documents(assessment):
+        return JsonResponse({
+            "ok": False,
+            "error": (
+                f"{assessment.month_label} is already {assessment.get_status_display()} — "
+                "its attachments are read-only. Recall it to draft to change the files."
+            ),
+        }, status=409)
+
     from core_system.secure_upload import SecureUploadError, validate_and_store
 
-    # Hashes already attached to this month (any kind): the same scan must
+    # Hashes already attached to this month (any kind): the same file must
     # not be attached twice, nor filed as both the letter and the sheet.
     existing_hashes: set[str] = set(
         MonthlyAssessmentDocument.objects.filter(
@@ -1521,8 +1548,9 @@ def president_upload_assessment_documents(request: HttpRequest, assessment_id: i
                 saved = validate_and_store(
                     file,
                     subdir="secure_uploads/assessment_documents",
-                    allowed_extensions={"jpg", "jpeg", "png", "webp"},
+                    allowed_extensions=DOC_ALLOWED_EXTENSIONS,
                     max_bytes=DOC_MAX_BYTES,
+                    check_duplicate=False,
                 )
             except SecureUploadError as exc:
                 return JsonResponse({"ok": False, "error": f"{file.name}: {exc.message}"}, status=exc.status)
@@ -1532,8 +1560,8 @@ def president_upload_assessment_documents(request: HttpRequest, assessment_id: i
                 return JsonResponse({
                     "ok": False,
                     "error": (
-                        f"{saved['original_name']}: this image is already attached "
-                        f"to {assessment.month_label} (same image content, "
+                        f"{saved['original_name']}: this file is already attached "
+                        f"to {assessment.month_label} (same content, "
                         "regardless of filename). Remove the duplicate instead."
                     ),
                 }, status=409)
@@ -1550,7 +1578,7 @@ def president_upload_assessment_documents(request: HttpRequest, assessment_id: i
             ))
 
     if not to_create:
-        return JsonResponse({"ok": False, "error": "Choose at least one image to upload."}, status=400)
+        return JsonResponse({"ok": False, "error": "Choose at least one file to upload."}, status=400)
 
     from django.db.utils import DataError
     try:
@@ -1578,7 +1606,7 @@ def president_upload_assessment_documents(request: HttpRequest, assessment_id: i
 
     labels = {"request_letter": "request letter", "deduction_sheet": "deducted amount sheet"}
     by_kind = {kind: sum(1 for d in to_create if d.kind == kind) for kind in ASSESSMENT_DOC_KINDS}
-    summary = ", ".join(f"{count} {labels[kind]} image(s)" for kind, count in by_kind.items() if count)
+    summary = ", ".join(f"{count} {labels[kind]} file(s)" for kind, count in by_kind.items() if count)
     AssessmentWorkflowLog.objects.create(
         assessment_id_FK=assessment,
         action="president_upload_documents",
@@ -1604,7 +1632,7 @@ def president_upload_assessment_documents(request: HttpRequest, assessment_id: i
 
 @require_POST
 def president_delete_assessment_document(request: HttpRequest, document_id: int):
-    """Remove one attached image (President)."""
+    """Remove one attached file (President, editable months only)."""
     guard = require_role(request, role="President")
     if guard is not None:
         return guard
@@ -1623,6 +1651,15 @@ def president_delete_assessment_document(request: HttpRequest, document_id: int)
         }, status=403)
 
     assessment = doc.assessment_id_FK
+    if not _president_can_edit_breakdown(assessment):
+        return JsonResponse({
+            "ok": False,
+            "error": (
+                f"{assessment.month_label} is already {assessment.get_status_display()} — "
+                "its attachments are read-only. Recall it to draft to change the files."
+            ),
+        }, status=409)
+
     doc.image.delete(save=False)
     doc.delete()
 
@@ -1630,7 +1667,7 @@ def president_delete_assessment_document(request: HttpRequest, document_id: int)
         assessment_id_FK=assessment,
         action="president_delete_document",
         performed_by_id_FK=officer,
-        notes=f"Removed a {doc.get_kind_display().lower()} image.",
+        notes=f"Removed a {doc.get_kind_display().lower()} file.",
     )
     _record_audit_trail(
         table=ASSESSMENT_TABLE,
@@ -1640,14 +1677,14 @@ def president_delete_assessment_document(request: HttpRequest, document_id: int)
         old={"document_id": document_id, "kind": doc.kind},
         ip=request.META.get("REMOTE_ADDR"),
         device_info=request.META.get("HTTP_USER_AGENT", ""),
-        notes=f"President removed a {doc.get_kind_display().lower()} image from {assessment.month_label}",
+        notes=f"President removed a {doc.get_kind_display().lower()} file from {assessment.month_label}",
     )
-    return JsonResponse({"ok": True, "message": "Image removed."})
+    return JsonResponse({"ok": True, "message": "File removed."})
 
 
 @require_GET
 def officer_assessment_document_file(request: HttpRequest, document_id: int):
-    """Serve one attached assessment image inline (President / Treasurer / Auditor)."""
+    """Serve one attached assessment file inline (President / Treasurer / Auditor)."""
     from mimetypes import guess_type
 
     from django.core.files import File
@@ -1769,6 +1806,29 @@ def president_approve_monthly_deductions(request: HttpRequest):
             "message": f"{assessment.month_label} deduction returned to the Treasurer for revision.",
         })
 
+    # Final approval requires both source-image categories. The President UI
+    # uploads staged images after saving the assessment, so this server-side
+    # guard prevents a failed or duplicate upload from being bypassed by a
+    # stale tab or a direct approval request.
+    document_kinds = set(
+        assessment.documents.filter(
+            kind__in=[
+                MonthlyAssessmentDocument.KIND_REQUEST_LETTER,
+                MonthlyAssessmentDocument.KIND_DEDUCTION_SHEET,
+            ]
+        ).values_list("kind", flat=True)
+    )
+    missing_kinds = []
+    if MonthlyAssessmentDocument.KIND_REQUEST_LETTER not in document_kinds:
+        missing_kinds.append("request letter")
+    if MonthlyAssessmentDocument.KIND_DEDUCTION_SHEET not in document_kinds:
+        missing_kinds.append("deducted amount sheet")
+    if missing_kinds:
+        return JsonResponse({
+            "ok": False,
+            "error": "Final approval requires: " + ", ".join(missing_kinds) + ".",
+        }, status=400)
+
     # --- Final approval path: mark everything approved and notify members ---
     assessment.status = MonthlyAssessment.STATUS_FINAL_APPROVED
     assessment.president_remarks = notes or None
@@ -1784,158 +1844,189 @@ def president_approve_monthly_deductions(request: HttpRequest):
         member_assessments, ["status", "approved_by_id_FK", "approved_at"]
     )
 
-    # The ISUCauFA, Inc. fund only reflects a month once it is final-approved.
-    # Each member's deduction is booked as three separate inflows so the aid
-    # portions stop reading as dues income: the dues remainder (plus prior
-    # balance collected and change/excess) stays on "monthly_dues", while the
-    # medical and death aid portions land on their own set-aside inflows and
-    # get an AidSetAside ledger row linked to the recipient's claim. All three
-    # sum back to the actual deduction — the amount that was deposited — so
-    # bank reconciliation is unchanged. Aid money only leaves the fund when the
-    # Treasurer releases it from the Release Queue. Idempotent per member row
-    # so a re-approval can never double-book a movement. The reference stamps
-    # the collection batch (and the deposit that put it in the bank) so every
-    # fund row traces back to one Treasurer deposit and one President approval.
-    collection_ref = f"COL-{assessment.assessment_id_PK:05d}"
-    if assessment.deposit_reference:
-        collection_ref = f"{collection_ref} / {assessment.deposit_reference}"
-    recipient_lookup = recipient_member_lookup()
-    for member_assessment in member_assessments:
-        book_member_fund_rows(
-            member_assessment,
-            officer=officer,
-            collection_ref=collection_ref,
-            month_label=assessment.month_label,
-            recipient_lookup=recipient_lookup,
-        )
+    # --- Return immediately so the "Done" toast shows without waiting ---
+    # All heavy post-approval work (fund rows, external aid posts, member
+    # ledger rows, in-app notices, emails, Web Push, WS broadcasts) is
+    # deferred to a single daemon thread. The HTTP response only needs the
+    # assessment to be marked final-approved; everything else is idempotent
+    # and can complete asynchronously.
+    assessment_id_pk = assessment.assessment_id_PK
+    month_label = assessment.month_label
+    member_assessment_rows = list(member_assessments)
+    notes_value = notes
 
-    # Other-campus aid consolidation: one tracking post per external aid item
-    # (idempotent), contributions for every active member, and earmarks linked
-    # by ITEM so external cash can never attach to a member's claim.
-    external_posts = []
-    try:
-        from core_system.external_aid import ensure_external_posts_for_assessment
-        external_posts = ensure_external_posts_for_assessment(assessment, officer) or []
-    except Exception:
-        logger.exception("External aid post creation failed for %s", assessment.month_label)
+    def _post_approval_worker():
+        """Heavy post-approval work that must not block the HTTP response."""
+        from django.db import close_old_connections
+        try:
+            # Fund rows (book each member's deduction into the fund).
+            collection_ref = f"COL-{assessment_id_pk:05d}"
+            if assessment.deposit_reference:
+                collection_ref = f"{collection_ref} / {assessment.deposit_reference}"
+            recipient_lookup = recipient_member_lookup()
+            for member_assessment in member_assessment_rows:
+                try:
+                    book_member_fund_rows(
+                        member_assessment,
+                        officer=officer,
+                        collection_ref=collection_ref,
+                        month_label=month_label,
+                        recipient_lookup=recipient_lookup,
+                    )
+                except Exception:
+                    logger.exception("book_member_fund_rows failed for member %s",
+                                     getattr(member_assessment, "member_assessment_id_PK", None))
 
-    # Member ledger postings so each member's Monthly Deductions History
-    # reflects the approved months. One row per deducted member, idempotent
-    # per member-assessment row so a re-approval can never double-post — the
-    # same guard the legacy dues flow uses (there: MonthlyDues reference).
-    for member_assessment in sorted(
-        member_assessments, key=lambda ma: ma.member_assessment_id_PK
-    ):
-        if member_assessment.actual_deduction <= 0:
-            continue
-        if MemberLedger.objects.filter(
-            reference_type="MemberAssessment",
-            reference_id=member_assessment.member_assessment_id_PK,
-        ).exists():
-            continue
-        member_ref = member_assessment.member_id_FK
-        MemberLedger.objects.create(
-            member_id_FK=member_ref,
-            transaction_type="monthly_dues",
-            amount=member_assessment.actual_deduction,
-            direction="credit",
-            balance_after=member_balance(member_ref) + member_assessment.actual_deduction,
-            reference_id=member_assessment.member_assessment_id_PK,
-            reference_type="MemberAssessment",
-            description=f"Monthly Deduction - {assessment.month_label}",
-            recorded_by_user_id_FK=officer,
-        )
+            # Other-campus aid consolidation posts (idempotent).
+            try:
+                from core_system.external_aid import ensure_external_posts_for_assessment
+                ensure_external_posts_for_assessment(assessment, officer)
+            except Exception:
+                logger.exception("External aid post creation failed for %s", month_label)
 
-    AssessmentWorkflowLog.objects.create(
-        assessment_id_FK=assessment,
-        action="president_approve",
-        notes=(notes or "Final approval with member email notices.") + (
-            f" External aid posts: {len(external_posts)}." if external_posts else ""
-        ),
-    )
-    _record_audit_trail(
-        table=ASSESSMENT_TABLE,
-        record_id=assessment.assessment_id_PK,
-        action="APPROVE",
-        actor=officer,
-        old={"status": MonthlyAssessment.STATUS_PENDING_FINAL},
-        new={"status": assessment.status},
-        ip=request.META.get("REMOTE_ADDR"),
-        device_info=request.META.get("HTTP_USER_AGENT", ""),
-        notes=f"President final-approved {assessment.month_label} deductions ({len(member_assessments)} members)",
-    )
+            # Member ledger postings (idempotent per member-assessment row).
+            for member_assessment in sorted(
+                member_assessment_rows, key=lambda ma: ma.member_assessment_id_PK
+            ):
+                if member_assessment.actual_deduction <= 0:
+                    continue
+                if MemberLedger.objects.filter(
+                    reference_type="MemberAssessment",
+                    reference_id=member_assessment.member_assessment_id_PK,
+                ).exists():
+                    continue
+                member_ref = member_assessment.member_id_FK
+                try:
+                    MemberLedger.objects.create(
+                        member_id_FK=member_ref,
+                        transaction_type="monthly_dues",
+                        amount=member_assessment.actual_deduction,
+                        direction="credit",
+                        balance_after=member_balance(member_ref) + member_assessment.actual_deduction,
+                        reference_id=member_assessment.member_assessment_id_PK,
+                        reference_type="MemberAssessment",
+                        description=f"Monthly Deduction - {month_label}",
+                        recorded_by_user_id_FK=officer,
+                    )
+                except Exception:
+                    logger.exception("MemberLedger.create failed for member %s",
+                                     getattr(member_assessment, "member_assessment_id_PK", None))
 
-    # Member notices (queued for background delivery so the request returns
-    # fast). The subject carries the member's payment status so they know
-    # before opening whether anything is owed.
-    emails_queued = 0
-    subject_by_status = {
-        "full": "Monthly Deduction Notice",
-        "partial": "Partial Deduction Notice",
-        "none": "No Deduction Recorded",
-    }
-    for member_assessment in member_assessments:
-        member = member_assessment.member_id_FK
-        context = _assessment_month_context(assessment, member_assessment)
-        status_key = context.get("payment_status") or "full"
-        notify_member(
-            member,
-            notification_type="Monthly Deduction",
-            message=(
-                f"Your {assessment.month_label} monthly deduction of "
-                f"₱{float(member_assessment.actual_deduction or 0):,.2f} was recorded "
-                f"(outstanding: ₱{float(member_assessment.outstanding_balance or 0):,.2f})."
-            ),
-            category="finance",
-            url="/member/",
-            sender_name=officer.full_name,
-            sender_role="President",
-            # The branded breakdown email is queued below via
-            # send_html_email_async; skip notify()'s plain-text fallback so
-            # members receive only one email.
-            send_email=False,
-        )
-        if member.email:
-            # Deferred: queue the row now, flush ONCE after the loop so 120+
-            # members share a single sequential SMTP drain instead of 120
-            # racing worker threads (which throttles Gmail/cPanel and leaves
-            # most rows PENDING when the page closes).
-            send_html_email_async(
-                subject=(
-                    f"ISUCauFA, Inc. — {subject_by_status[status_key]}"
-                    f" ({assessment.month_label})"
-                ),
-                recipient_list=[member.email],
-                html_template="emails/monthly_deduction_notice.html",
-                context=context,
-                defer_worker=True,
+            # Workflow log + audit trail.
+            AssessmentWorkflowLog.objects.create(
+                assessment_id_FK=assessment,
+                action="president_approve",
+                notes=(notes_value or "Final approval with member email notices."),
             )
-            emails_queued += 1
+            _record_audit_trail(
+                table=ASSESSMENT_TABLE,
+                record_id=assessment_id_pk,
+                action="APPROVE",
+                actor=officer,
+                old={"status": MonthlyAssessment.STATUS_PENDING_FINAL},
+                new={"status": MonthlyAssessment.STATUS_FINAL_APPROVED},
+                ip=request.META.get("REMOTE_ADDR"),
+                device_info=request.META.get("HTTP_USER_AGENT", ""),
+                notes=f"President final-approved {month_label} deductions ({len(member_assessment_rows)} members)",
+            )
 
-    if emails_queued:
-        # One worker for the whole collection batch. The 2-min scheduler
-        # drain + cPanel cron remain as backstops if this thread dies.
-        flush_email_queue_async()
+            # Member notices (in-app row + WS bell dot; push fanned out below).
+            emails_queued = 0
+            notified_members = []
+            subject_by_status = {
+                "full": "Monthly Deduction Notice",
+                "partial": "Partial Deduction Notice",
+                "none": "No Deduction Recorded",
+            }
+            for member_assessment in member_assessment_rows:
+                member = member_assessment.member_id_FK
+                context = _assessment_month_context(assessment, member_assessment)
+                status_key = context.get("payment_status") or "full"
+                notify_member(
+                    member,
+                    notification_type="Monthly Deduction",
+                    message=(
+                        f"Your {month_label} monthly deduction of "
+                        f"₱{float(member_assessment.actual_deduction or 0):,.2f} was recorded "
+                        f"(outstanding: ₱{float(member_assessment.outstanding_balance or 0):,.2f})."
+                    ),
+                    category="finance",
+                    url="/member/",
+                    sender_name=officer.full_name,
+                    sender_role="President",
+                    send_push=False,
+                    send_email=False,
+                )
+                notified_members.append(member)
+                if member.email:
+                    send_html_email_async(
+                        subject=(
+                            f"ISUCauFA, Inc. — {subject_by_status[status_key]}"
+                            f" ({month_label})"
+                        ),
+                        recipient_list=[member.email],
+                        html_template="emails/monthly_deduction_notice.html",
+                        context=context,
+                        defer_worker=True,
+                    )
+                    emails_queued += 1
 
-    _broadcast_deduction_counts()
-    _notify_role(
-        "Treasurer",
-        f"President final-approved the {assessment.month_label} monthly deduction.",
-        url="/treasurer/",
-    )
-    _notify_role(
-        "Auditor",
-        f"President final-approved the {assessment.month_label} monthly deduction.",
-        url="/",
-    )
+            if emails_queued:
+                flush_email_queue_async()
+
+            # Fan out Web Push to all notified members in ONE daemon thread.
+            try:
+                from core_system.services.notifications import send_member_push
+
+                def _member_push_worker():
+                    try:
+                        send_member_push(
+                            members=notified_members,
+                            notification_type="Monthly Deduction",
+                            message=(
+                                f"Your {month_label} monthly deduction was recorded."
+                            ),
+                            url="/member/",
+                        )
+                    finally:
+                        close_old_connections()
+
+                threading.Thread(
+                    target=_member_push_worker, daemon=True, name="member-push-fanout"
+                ).start()
+            except Exception:
+                logger.exception("Failed to start member push fan-out thread")
+
+            # Live badge broadcasts + role notifications (deferred until commit).
+            _broadcast_deduction_counts()
+            _notify_role(
+                "Treasurer",
+                f"President final-approved the {month_label} monthly deduction.",
+                url="/treasurer/",
+            )
+            _notify_role(
+                "Auditor",
+                f"President final-approved the {month_label} monthly deduction.",
+                url="/",
+            )
+        finally:
+            try:
+                close_old_connections()
+            except Exception:
+                pass
+
+    threading.Thread(
+        target=_post_approval_worker, daemon=True, name="president-approve-postwork"
+    ).start()
 
     return JsonResponse({
         "ok": True,
         "message": (
-            f"{assessment.month_label} deduction final-approved. "
-            f"{emails_queued} member email notice(s) queued."
+            f"{month_label} deduction final-approved. "
+            f"{len([m for m in member_assessment_rows if m.member_id_FK and m.member_id_FK.email])} "
+            f"member email notice(s) queued."
         ),
-        "members_notified": emails_queued,
+        "members_notified": len([m for m in member_assessment_rows if m.member_id_FK and m.member_id_FK.email]),
     })
 
 
@@ -2045,7 +2136,7 @@ def treasurer_year_tracker(request: HttpRequest):
         member = members[member_id]
         joined = member.date_joined
         classification = (getattr(member, "member_classification", "") or "Teaching")
-        is_retired = classification == "Retired" or (member.membership_status or "") == "Retired"
+        is_retired = is_retired_member(member)
         months = []
         paid_count = open_count = 0
         for month_no in range(1, 13):
@@ -2056,11 +2147,19 @@ def treasurer_year_tracker(request: HttpRequest):
             if assessment is None:
                 months.append({"month": month_no, "status": "no_assessment"})
                 continue
+            required = float(
+                _member_required_assessment(
+                    assessment, classification, assessment.items.all()
+                )
+            )
+            if required <= 0.004:
+                months.append({"month": month_no, "status": "na", "required": 0.0})
+                continue
             row = by_member.get(member_id, {}).get(month_no)
             if row is None:
                 months.append({
                     "month": month_no, "status": "missing",
-                    "required": float(assessment.total_amount),
+                    "required": required,
                 })
                 open_count += 1
                 continue
@@ -2120,6 +2219,8 @@ def treasurer_monthly_deduction_members(request: HttpRequest, assessment_id: int
     ).first()
     if assessment is None:
         return JsonResponse({"ok": False, "error": "Assessment not found."}, status=404)
+
+    items = list(assessment.items.all())
 
     # Roster-load safety net: members enrolled after the handoff (or missed
     # by it) get their missing rows now, so the treasurer never faces an
@@ -2186,26 +2287,26 @@ def treasurer_monthly_deduction_members(request: HttpRequest, assessment_id: int
         recorded = existing.get(member.member_id_PK)
         prior = prior_by_member.get(member.member_id_PK, {})
         # Payment obligation by classification (By-Laws):
-        #   Teaching          → owes the FULL assessment (dues + aid funds).
-        #   Retired           → owes nothing; kept out of active rosters.
+        #   Teaching     → owes the FULL assessment (dues + aid).
+        #   Non-Teaching → owes aid only; monthly dues are not collected.
+        #   Retired      → owes nothing; kept out of active rosters.
         classification = (
             getattr(member, "member_classification", "") or "Teaching"
         )
         monthly_due_per_member = sum(
             float(item.amount)
-            for item in assessment.items.all()
+            for item in items
             if item.purpose == AssessmentItem.PURPOSE_MONTHLY_DUE
         )
         # Retired members stay on the roster for visibility but owe nothing
         # and their row is locked; their record is never removed.
-        is_retired = classification == "Retired" or (member.membership_status or "") == "Retired"
-        dues_required = not is_retired
-        if is_retired:
-            expected_total = 0.0
-        else:
-            expected_total = float(assessment.total_amount) - (
-                0.0 if dues_required else monthly_due_per_member
-            )
+        # Non-Teaching members are not part of monthly-due collection but do
+        # owe the aid-fund lines on the assessment.
+        is_retired = is_retired_member(member)
+        dues_required = not is_exempt_from_monthly_dues(member)
+        expected_total = float(
+            _member_required_assessment(assessment, classification, items)
+        )
         prior_src = prior_by_member.get(member.member_id_PK, {})
         unpaid_months = prior_src.get("months") or []
         if not chase_enabled:
@@ -2243,9 +2344,9 @@ def treasurer_monthly_deduction_members(request: HttpRequest, assessment_id: int
                 if isinstance(m, dict)
             ),
             "prior_outstanding": (
-                float(recorded.prior_outstanding)
-                if recorded
-                else float(prior_src.get("amount", 0.0))
+                float(prior_src.get("amount", 0.0))
+                if prior_src.get("amount")
+                else (float(recorded.prior_outstanding) if recorded else 0.0)
             ),
             "prior_month_label": (
                 recorded.prior_month or ""
@@ -2314,16 +2415,34 @@ def _member_required_assessment(assessment, classification, items):
     """The assessment amount a member is actually required to pay this month.
 
     By-Laws classification rules: Teaching members owe the full assessment;
-    Retired members owe nothing but stay visible (read-only) so their record
-    is never removed."""
-    if (classification or "Teaching") == "Retired":
+    Non-Teaching members owe only the aid-fund lines (monthly dues are not
+    collected from them); Retired members owe nothing but stay visible
+    (read-only) so their record is never removed."""
+    normalized = classification or "Teaching"
+    if normalized == "Retired":
         return Decimal("0.00")
+    if normalized == "Non-Teaching":
+        monthly_due = sum(
+            (
+                Decimal(str(item.amount or 0))
+                for item in items
+                if item.purpose == AssessmentItem.PURPOSE_MONTHLY_DUE
+            ),
+            Decimal("0.00"),
+        )
+        return max(Decimal("0.00"), assessment.total_amount - monthly_due)
     return assessment.total_amount
 
 
 def _item_required_amount(item, classification):
     """Per-item required amount for a member's classification."""
-    if (classification or "Teaching") == "Retired":
+    normalized = classification or "Teaching"
+    if normalized == "Retired":
+        return Decimal("0.00")
+    if (
+        normalized == "Non-Teaching"
+        and item.purpose == AssessmentItem.PURPOSE_MONTHLY_DUE
+    ):
         return Decimal("0.00")
     return item.amount
 
@@ -2493,9 +2612,7 @@ def _generate_catchup_for_member(member, officer) -> dict:
             "skipped": [],
             "message": "Back-dues chase is disabled — member pays current dues forward.",
         }
-    classification = (getattr(member, "member_classification", "") or "Teaching")
-    is_retired = classification == "Retired" or (member.membership_status or "") == "Retired"
-    months_owed = not is_retired
+    months_owed = not is_exempt_from_monthly_dues(member)
     window = _catchup_month_starts(member)
 
     if not window:
@@ -2515,7 +2632,11 @@ def _generate_catchup_for_member(member, officer) -> dict:
         if member.dues_backfill_pending:
             member.dues_backfill_pending = False
             member.save(update_fields=["dues_backfill_pending"])
-        reason = "Retired members owe no monthly dues."
+        reason = (
+            "Retired members owe no monthly dues."
+            if is_retired_member(member)
+            else "Non-Teaching members are not part of monthly-due collection."
+        )
         return {
             "member_id": member.member_id_PK,
             "member_name": _formatted_name(member.full_name),
@@ -2818,6 +2939,9 @@ def treasurer_record_monthly_deductions(request: HttpRequest):
             "months": _clean_month_entries(row.prior_months),
         }
         for row in MemberAssessment.objects.filter(assessment_id_FK=assessment)
+        if row.prior_outstanding
+        or row.prior_outstanding_collected
+        or row.prior_months
     }
 
     member_ids = []
@@ -2832,6 +2956,15 @@ def treasurer_record_monthly_deductions(request: HttpRequest):
         if member_id in member_ids:
             return JsonResponse({"ok": False, "error": "Duplicate member in the submission."}, status=400)
         member_ids.append(member_id)
+
+        member_row = (
+            Member.objects.filter(member_id_PK=member_id)
+            .values_list("full_name", "member_classification", "membership_status")
+            .first()
+        )
+        member_name = ((member_row[0] if member_row else None) or f"member #{member_id}")
+        member_classification = (member_row[1] if member_row else "") or "Teaching"
+        member_status = (member_row[2] if member_row else "") or ""
 
         # The amount typed from the accounting paper.
         actual = _parse_amount(raw.get("actual_deduction"))
@@ -2852,8 +2985,23 @@ def treasurer_record_monthly_deductions(request: HttpRequest):
             valid_item_ids = {item.item_id_PK for item in items}
             if not selected_set.issubset(valid_item_ids):
                 return JsonResponse({"ok": False, "error": "A selected breakdown item does not belong to this assessment."}, status=400)
+            zero_required = [
+                item.label
+                for item in items
+                if item.item_id_PK in selected_set
+                and _item_required_amount(item, member_classification) <= 0
+            ]
+            if zero_required:
+                return JsonResponse({
+                    "ok": False,
+                    "error": f"{member_name} is not required to pay: {', '.join(zero_required)}.",
+                }, status=400)
             selected_total = sum(
-                (item.amount for item in items if item.item_id_PK in selected_set),
+                (
+                    _item_required_amount(item, member_classification)
+                    for item in items
+                    if item.item_id_PK in selected_set
+                ),
                 Decimal("0.00"),
             ).quantize(CENT)
 
@@ -2880,10 +3028,11 @@ def treasurer_record_monthly_deductions(request: HttpRequest):
                 return JsonResponse({"ok": False, "error": "An allocated breakdown item does not belong to this assessment."}, status=400)
             for item in items:
                 allocated = item_amounts.get(item.item_id_PK, Decimal("0.00"))
-                if allocated > item.amount + Decimal("0.005"):
+                required = _item_required_amount(item, member_classification)
+                if allocated > required + Decimal("0.005"):
                     return JsonResponse({
                         "ok": False,
-                        "error": f"The allocation for {item.label} exceeds its {item.amount} requirement.",
+                        "error": f"The allocation for {item.label} exceeds its {required} requirement for {member_name}.",
                     }, status=400)
             applied_total = sum(item_amounts.values(), Decimal("0.00")).quantize(CENT)
             if applied_total > actual + Decimal("0.005"):
@@ -2925,14 +3074,6 @@ def treasurer_record_monthly_deductions(request: HttpRequest):
             if isinstance(unpaid_month_keys_raw, list) and unpaid_month_keys_raw
             else []
         )
-        member_row = (
-            Member.objects.filter(member_id_PK=member_id)
-            .values_list("full_name", "member_classification", "membership_status")
-            .first()
-        )
-        member_name = ((member_row[0] if member_row else None) or f"member #{member_id}")
-        member_classification = (member_row[1] if member_row else "") or "Teaching"
-        member_status = (member_row[2] if member_row else "") or ""
         member_standard = _member_required_assessment(assessment, member_classification, items)
         # Classification lock: retired members owe nothing at all. The
         # recording table locks these inputs; the server rejects them as a
@@ -3869,10 +4010,11 @@ def deduction_compliance_heatmap(request: HttpRequest):
         bucket = dept_map[dept]
         bucket["members"] += 1
         # Obligation by classification (By-Laws): Teaching owes the full
-        # assessment. A retired member with a record keeps their historical
-        # row visible as-is with a "retired" status — they owe nothing
-        # further, so they never count as paid/partial/unpaid. A member who
-        # owes nothing counts as fully paid — never "Unpaid".
+        # assessment; Non-Teaching owes aid only (monthly dues are zeroed).
+        # A retired member with a record keeps their historical row visible
+        # as-is with a "retired" status — they owe nothing further, so they
+        # never count as paid/partial/unpaid. A member who owes nothing counts
+        # as fully paid — never "Unpaid".
         if is_retired:
             required = 0.0
             actual = float(ma.actual_deduction)
@@ -3970,8 +4112,9 @@ def deduction_compliance_heatmap(request: HttpRequest):
     overall_rate = (totals["counted"] / totals["expected"] * 100) if totals["expected"] else 100.0
 
     member_count = len(member_rows)
-    # Obligation-aware expected per item: Retired members owe nothing — a
-    # plain per-member x headcount would overstate the expected total.
+    # Obligation-aware expected per item: Retired members owe nothing and
+    # Non-Teaching members owe no monthly dues — a plain per-member x
+    # headcount would overstate the expected total.
     member_classes = []
     for m in members:
         cls = (getattr(m, "member_classification", "") or "Teaching")
@@ -4125,9 +4268,16 @@ def notify_outstanding_members(request: HttpRequest):
         return JsonResponse({"ok": False, "error": "Officer session missing."}, status=401)
 
     payload = _json_body(request)
-    assessment = MonthlyAssessment.objects.filter(pk=payload.get("assessment_id")).first()
+    assessment_id_raw = payload.get("assessment_id")
+    if assessment_id_raw is None:
+        return JsonResponse({"ok": False, "error": "assessment_id is required."}, status=400)
+    try:
+        assessment_id = int(assessment_id_raw)
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "error": "assessment_id must be a number."}, status=400)
+    assessment = MonthlyAssessment.objects.filter(pk=assessment_id).first()
     if assessment is None:
-        return JsonResponse({"ok": False, "error": "Assessment not found."}, status=404)
+        return JsonResponse({"ok": False, "error": "Assessment not found."}, status=400)
 
     member_ids = payload.get("member_ids")
     if not isinstance(member_ids, list) or not member_ids:

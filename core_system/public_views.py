@@ -777,11 +777,11 @@ def homepage(request):
 
 
 def homepage_copy(request):
-    """Copy of the public homepage — this is the active site landing page.
+    """Copy of the public homepage, kept as a backup (not routed).
 
-    Keeps the original ``homepage`` / ``website/index.html`` untouched so it
-    can be used as a backup or design reference. Renders the duplicated
-    template ``website/index_copy.html`` with the same context.
+    The site root now redirects to the login portal. The original
+    ``homepage`` / ``website/index.html`` and this copy remain available only
+    for reference. Renders ``website/index_copy.html`` with the same context.
     """
     from datetime import date
     from core_system.models import Announcement, Event, NewsArticle

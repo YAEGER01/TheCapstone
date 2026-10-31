@@ -185,10 +185,11 @@
 }
 
 .zt-otp-input {
-  width: 180px;
+  width: 280px;
+  max-width: 100%;
   padding: 10px 12px;
-  font-size: 22px;
-  letter-spacing: 8px;
+  font-size: 18px;
+  letter-spacing: 2px;
   text-align: center;
   border: 2px solid #1b5e20;
   border-radius: 8px;
@@ -440,8 +441,8 @@ body.zt-locked #zt-toast-wrap {
 }
 
 #zt-lock-overlay input.zt-lock-otp {
-  font-size: 24px;
-  letter-spacing: 10px;
+  font-size: 18px;
+  letter-spacing: 2px;
   font-weight: 700;
 }
 

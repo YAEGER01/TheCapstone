@@ -57,6 +57,42 @@ def is_action_pin_locked(officer: OfficerUser) -> tuple[bool, int]:
     return True, int((locked_until - now).total_seconds())
 
 
+def clear_mfa(officer: OfficerUser) -> None:
+    officer.mfa_enabled = False
+    officer.mfa_secret = None
+    officer.last_mfa_email_sent_at = None
+
+
+def clear_authenticator(officer: OfficerUser) -> None:
+    officer.authenticator_enabled = False
+    officer.authenticator_secret = None
+    officer.authenticator_enrolled_at = None
+
+
+def clear_action_pin(officer: OfficerUser) -> None:
+    officer.action_pin_hash = None
+    officer.action_pin_fail_count = 0
+    officer.action_pin_locked_until = None
+    officer.action_pin_lock_minutes = 1
+    officer.action_pin_set_at = None
+
+
+def clear_backup_codes(officer: OfficerUser) -> None:
+    officer.backup_codes_issued_at = None
+
+
+def revoke_sessions_for_officer(officer: OfficerUser) -> int:
+    """Revoke all live AccessSessions for an officer. Returns count revoked."""
+    try:
+        return int(
+            AccessSession.objects.filter(
+                user_id_FK=officer, revoked_at__isnull=True
+            ).update(revoked_at=timezone.now(), session_status="Revoked")
+        )
+    except Exception:
+        return 0
+
+
 def _audit(action: str, officer: OfficerUser, request=None, *, result="Success", notes=None):
     try:
         from core_system.shared_view_utils import _record_audit_trail

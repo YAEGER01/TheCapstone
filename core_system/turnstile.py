@@ -6,6 +6,8 @@ from urllib import request as urllib_request
 
 from django.conf import settings
 
+from core_system.turnstile_killswitch import is_turnstile_enabled_via_setting
+
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 
 
@@ -53,6 +55,31 @@ def is_private_network_request(request=None) -> bool:
 
 
 def is_turnstile_enabled(request=None) -> bool:
+    """True when Turnstile should render and validate on login.
+
+    A Superadmin can force Turnstile OFF via the SystemSetting
+    ``turnstile_enabled`` (``core_system/turnstile_killswitch.py``). When the
+    switch is OFF, the login page omits the widget and the server skips token
+    validation; the offline proof-of-work bot check remains as protection.
+    The override can only disable Turnstile — it cannot enable it when the
+    site/secret keys are missing.
+    """
+    override = is_turnstile_enabled_via_setting()
+    if override is False:
+        return False
+    if override is True:
+        # Explicitly ON, but still need configured keys and a non-localhost host.
+        site_key = (getattr(settings, "TURNSTILE_SITE_KEY", "") or "").strip()
+        secret_key = (getattr(settings, "TURNSTILE_SECRET_KEY", "") or "").strip()
+        if not site_key or not secret_key:
+            return False
+        host = _host_of(request) if request is not None else ""
+        if _is_localhost_host(host):
+            return getattr(settings, "TURNSTILE_REQUIRE_ON_LOCALHOST", False)
+        if _is_private_network_host(host):
+            return getattr(settings, "TURNSTILE_REQUIRE_ON_PRIVATE_NETWORK", False)
+        return True
+
     site_key = (getattr(settings, "TURNSTILE_SITE_KEY", "") or "").strip()
     secret_key = (getattr(settings, "TURNSTILE_SECRET_KEY", "") or "").strip()
     if not site_key or not secret_key:
@@ -62,9 +89,7 @@ def is_turnstile_enabled(request=None) -> bool:
     if _is_localhost_host(host):
         return getattr(settings, "TURNSTILE_REQUIRE_ON_LOCALHOST", False)
     if _is_private_network_host(host):
-        # Turnstile cannot run on a bare LAN IP, so never block phones on the
-        # same Wi-Fi from signing in. Public domains are still enforced below.
-        return False
+        return getattr(settings, "TURNSTILE_REQUIRE_ON_PRIVATE_NETWORK", False)
 
     return True
 

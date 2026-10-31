@@ -29,11 +29,13 @@ def should_flag_backfill(joined, classification: str = "Teaching") -> bool:
     """Whether a newly enrolled member gets dues_backfill_pending=True.
 
     Default OFF: mid-year joiners pay current->future only, so never flag.
-    When the chase switch is ON, flag non-Retired members joining after
-    January (legacy behavior).
+    When the chase switch is ON, flag members with a monthly-due obligation
+    joining after January (legacy behavior). Retired and Non-Teaching members
+    are never flagged.
     """
     if joined is None or getattr(joined, "month", 1) <= 1:
         return False
-    if (classification or "Teaching") == "Retired":
+    normalized = (classification or "Teaching").strip().casefold()
+    if normalized in {"retired", "non-teaching"}:
         return False
     return is_back_dues_chase_enabled()

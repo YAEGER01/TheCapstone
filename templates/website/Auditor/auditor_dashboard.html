@@ -598,6 +598,32 @@
       }
       .header-nav-strip .hn-btn .hn-badge { margin-left: 2px; }
       .header-nav-strip .hn-item .hn-badge { margin-left: auto; }
+      .header-nav-strip .hn-btn.hn-direct {
+        text-transform: none;
+        letter-spacing: 0;
+        align-self: center;
+        border: 1px solid rgba(27, 94, 32, 0.28);
+        border-radius: 999px;
+        background: #f2f8f2;
+        color: #14532d;
+      }
+      .header-nav-strip .hn-btn.hn-direct i {
+        font-size: 12px;
+        color: #1b5e20;
+      }
+      .header-nav-strip .hn-btn.hn-direct:hover {
+        background: #e1eedf;
+        border-color: #1b5e20;
+        color: #14532d;
+      }
+      .header-nav-strip .hn-btn.hn-direct.is-active {
+        color: #fff;
+        background: #1b5e20;
+        border-color: #1b5e20;
+      }
+      .header-nav-strip .hn-btn.hn-direct.is-active i {
+        color: #fff;
+      }
       @media (max-width: 900px) {
         .header-nav-strip {
           justify-content: flex-start;
@@ -3139,6 +3165,32 @@ input:checked + .slider{background-color:var(--green);}
   .nav-item:hover .ico{color:rgba(255,255,255,.74);filter:none;text-shadow:none;}
   .nav-item.active .ico{color:#fff;}
   .nav-item.active{background:var(--green);color:#fff;box-shadow:none;text-shadow:none;}
+  /* Pinned primary buttons: thin white outline + pure-white labels so the
+     daily workspace items stand out from the dimmer grouped links. */
+  .nav-primary{padding:2px 0 8px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.09);}
+  .sidebar.collapsed .nav-primary{padding-bottom:10px;margin-bottom:6px;}
+  .nav-primary .nav-item{
+    border:1px solid rgba(255,255,255,.5);
+    background:rgba(255,255,255,.08);
+    color:#fff;
+    font-weight:600;
+    margin:4px 0;
+    transition:background .15s,color .15s,border-color .15s,box-shadow .15s;
+  }
+  .nav-primary .nav-item .ico{color:#fff;}
+  .nav-primary .nav-item:hover{
+    background:rgba(255,255,255,.16);
+    border-color:#fff;
+    color:#fff;
+  }
+  .nav-primary .nav-item:hover .ico{color:#fff;}
+  .nav-primary .nav-item.active{
+    background:#23a55a;
+    border-color:#fff;
+    color:#fff;
+    box-shadow:0 0 0 2px rgba(255,255,255,.14),0 4px 12px rgba(0,0,0,.18);
+  }
+  .nav-primary .nav-item.active .ico{color:#fff;}
   .sidebar .menu-item[data-nav-category]:hover{background:rgba(255,255,255,.06) !important;color:#fff !important;box-shadow:none !important;text-shadow:none !important;}
   .sidebar .menu-item[data-nav-category].active{background:var(--green) !important;color:#fff !important;box-shadow:none !important;text-shadow:none !important;}
   .nav-badge{background:var(--red);}
@@ -3916,21 +3968,32 @@ input:checked + .slider{background-color:var(--green);}
     </div>
   </div>
 
-  <div class="nav-group-title">OVERVIEW</div>
-  <div class="nav-item menu-item active" data-target="dashboard-overview"><span class="ico"><i class="fas fa-th-large"></i></span><span class="menu-text">Dashboard</span></div>
+  <!-- Primary workspace buttons: pinned above the collapsible groups so the
+       six most-used modules stay one click away instead of living inside a
+       drawer. Order follows the Auditor's daily workflow. -->
+  <div class="nav-primary">
+    <div class="nav-item menu-item active" data-target="dashboard-overview"><span class="ico"><i class="fas fa-th-large"></i></span><span class="menu-text">Dashboard</span></div>
+    <div class="nav-item menu-item" data-target="audit-verify-deduction"><span class="ico"><i class="fas fa-coins"></i></span><span class="menu-text">Verify Monthly Dues</span><span class="nav-badge" id="avd-pending-dot" style="display:none">0</span></div>
+    <div class="nav-item menu-item" data-target="aid-verify-requests"><span class="ico"><i class="fas fa-clipboard-check"></i></span><span class="menu-text">Verify Aid Claims</span><span class="nav-badge" id="aid-verify-dot"></span></div>
+    <div class="nav-item menu-item" data-target="treasurer-reports-management"><span class="ico"><i class="fas fa-clipboard-check"></i></span><span class="menu-text">Verify Reports</span><span class="nav-badge" id="fund-reports-a-dot" style="display:none">0</span></div>
+    <div class="nav-item menu-item" data-target="compliance-heatmap"><span class="ico"><i class="fas fa-chart-bar"></i></span><span class="menu-text">Dues Compliance</span></div>
+    <div class="nav-item menu-item" data-target="compliance-aid-tracking"><span class="ico"><i class="fas fa-hand-holding-heart"></i></span><span class="menu-text">Aid Tracking</span></div>
+  </div>
+
   {% comment %}
   <div class="nav-item menu-item" data-target="audit-comprehensive-aid-collection" data-nav-category="medical-aid"><span class="ico"><i class="fas fa-check-circle"></i></span><span class="menu-text">Aid Tracking</span></div>
   <div class="nav-item menu-item" data-target="audit-aid-history" data-nav-category="medical-aid"><span class="ico"><i class="fas fa-history"></i></span><span class="menu-text">Aid History</span></div>
   {% endcomment %}
 
+  {% comment %}
+  <!-- Legacy audit modules are hidden by the dashboard CSS (superseded by the
+       Monthly Deduction workflow). Kept here so they are easy to restore. -->
   <div class="nav-group-title">AUDIT</div>
   <div class="nav-item menu-item" data-target="audit-members-payments" data-nav-category="monthly-dues-salary"><span class="ico"><i class="fas fa-file-invoice-dollar"></i></span><span class="menu-text">Payments Auditing</span><span class="nav-badge" id="payments-audit-dot"></span><span class="nav-badge" id="auditor-membership-fees-dot" style="display:none"></span></div>
-  <div class="nav-item menu-item" data-target="aid-verify-requests"><span class="ico"><i class="fas fa-clipboard-check"></i></span><span class="menu-text">Verify Benefit Claims</span><span class="nav-badge" id="aid-verify-dot"></span></div>
   <div class="nav-item menu-item" data-target="audit-aid-requests" data-nav-category="death-aid"><span class="ico"><i class="fas fa-heartbeat"></i></span><span class="menu-text">Aid Claims Post Auditing</span><span class="nav-badge" id="aid-audit-dot"></span></div>
   <div class="nav-item menu-item" data-target="audit-finish-requests"><span class="ico"><i class="fas fa-check-double"></i></span><span class="menu-text">Aid Post Verifications</span><span class="nav-badge" id="auditor-finish-dot" style="display:none"></span></div>
-  <div class="nav-item menu-item" data-target="treasurer-reports-management"><span class="ico"><i class="fas fa-clipboard-check"></i></span><span class="menu-text">Verify Financial Reports</span><span class="nav-badge" id="fund-reports-a-dot" style="display:none">0</span></div>
-  <div class="nav-item menu-item" data-target="audit-verify-deduction"><span class="ico"><i class="fas fa-coins"></i></span><span class="menu-text">Verify Monthly Dues</span><span class="nav-badge" id="avd-pending-dot" style="display:none">0</span></div>
   <!-- <div class="nav-item menu-item" data-target="audit-chain-integrity"><span class="ico"><i class="fas fa-link"></i></span><span class="menu-text">Audit Chain Integrity</span></div> -->
+  {% endcomment %}
 
   <!-- VERIFIED REGISTRY group removed from the sidebar per request —
        Member Registry, Registration Review, and Audited Logs are all hidden.
@@ -3943,8 +4006,6 @@ input:checked + .slider{background-color:var(--green);}
   {% endcomment %}
 
   <div class="nav-group-title">COMPLIANCE</div>
-  <div class="nav-item menu-item" data-target="compliance-heatmap"><span class="ico"><i class="fas fa-chart-bar"></i></span><span class="menu-text">Dues Compliance</span></div>
-  <div class="nav-item menu-item" data-target="compliance-aid-tracking"><span class="ico"><i class="fas fa-hand-holding-heart"></i></span><span class="menu-text">Aid Tracking</span></div>
   <div class="nav-item menu-item" data-target="audit-member-ledger"><span class="ico"><i class="fas fa-book"></i></span><span class="menu-text">Member Ledger</span></div>
   <div class="nav-group-title">ISUCauFA, Inc. FUND</div>
   <div class="nav-item menu-item" data-target="fund-overview"><span class="ico"><i class="fas fa-sack-dollar"></i></span><span class="menu-text">Fund Overview</span></div>
@@ -4026,28 +4087,15 @@ input:checked + .slider{background-color:var(--green);}
 
         <!-- Header nav strip: static HTML + CSS — mirrors active Auditor sidebar items -->
         <nav class="header-nav-strip" id="headerNavStrip" aria-label="Module navigation">
-          <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Overview <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
-            <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="dashboard-overview"><i class="fas fa-th-large"></i>Dashboard</button></li>
-            </ul>
-          </div>
-          <div class="hn-cat">
-            <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Audit <span class="hn-badge" data-aggregate="1"></span> <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
-            <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="audit-members-payments"><i class="fas fa-file-invoice-dollar"></i>Payments Auditing<span class="hn-badge" data-badge-for="payments-audit-dot auditor-membership-fees-dot"></span></button></li>
-              <li><button type="button" class="hn-item" data-target="aid-verify-requests"><i class="fas fa-clipboard-check"></i>Verify Benefit Claims<span class="hn-badge" data-badge-for="aid-verify-dot"></span></button></li>
-              <li><button type="button" class="hn-item" data-target="audit-aid-requests"><i class="fas fa-heartbeat"></i>Aid Claims Post Auditing<span class="hn-badge" data-badge-for="aid-audit-dot"></span></button></li>
-              <li><button type="button" class="hn-item" data-target="audit-finish-requests"><i class="fas fa-check-double"></i>Aid Post Verifications<span class="hn-badge" data-badge-for="auditor-finish-dot"></span></button></li>
-              <li><button type="button" class="hn-item" data-target="treasurer-reports-management"><i class="fas fa-clipboard-check"></i>Verify Financial Reports<span class="hn-badge" data-badge-for="fund-reports-a-dot"></span></button></li>
-              <li><button type="button" class="hn-item" data-target="audit-verify-deduction"><i class="fas fa-coins"></i>Verify Monthly Dues<span class="hn-badge" data-badge-for="avd-pending-dot"></span></button></li>
-            </ul>
-          </div>
+          <button type="button" class="hn-btn hn-direct is-active" data-target="dashboard-overview"><i class="fas fa-th-large"></i>Dashboard</button>
+          <button type="button" class="hn-btn hn-direct" data-target="audit-verify-deduction"><i class="fas fa-coins"></i>Verify Monthly Dues<span class="hn-badge" data-badge-for="avd-pending-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="aid-verify-requests"><i class="fas fa-clipboard-check"></i>Verify Aid Claims<span class="hn-badge" data-badge-for="aid-verify-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="treasurer-reports-management"><i class="fas fa-clipboard-check"></i>Verify Reports<span class="hn-badge" data-badge-for="fund-reports-a-dot"></span></button>
+          <button type="button" class="hn-btn hn-direct" data-target="compliance-heatmap"><i class="fas fa-chart-bar"></i>Dues Compliance</button>
+          <button type="button" class="hn-btn hn-direct" data-target="compliance-aid-tracking"><i class="fas fa-hand-holding-heart"></i>Aid Tracking</button>
           <div class="hn-cat">
             <button type="button" class="hn-btn" aria-haspopup="true" aria-expanded="false">Compliance <span class="hn-caret" aria-hidden="true">&#9662;</span></button>
             <ul class="hn-menu">
-              <li><button type="button" class="hn-item" data-target="compliance-heatmap"><i class="fas fa-chart-bar"></i>Dues Compliance</button></li>
-              <li><button type="button" class="hn-item" data-target="compliance-aid-tracking"><i class="fas fa-hand-holding-heart"></i>Aid Tracking</button></li>
               <li><button type="button" class="hn-item" data-target="audit-member-ledger"><i class="fas fa-book"></i>Member Ledger</button></li>
             </ul>
           </div>
@@ -4146,10 +4194,57 @@ input:checked + .slider{background-color:var(--green);}
             syncSticky();
           }
 
+          function goTo(target) {
+            if (!target) return;
+            closeAllMenus();
+
+            if (typeof window.setActiveModule === "function") {
+              try { window.setActiveModule(target); } catch (err) {}
+            }
+
+            var mods = document.querySelectorAll(".dashboard-module");
+            for (var m = 0; m < mods.length; m++) {
+              mods[m].classList.toggle("active", mods[m].id === target);
+            }
+            if (!document.getElementById(target)) {
+              var def = document.getElementById("dashboard-overview");
+              if (def) def.classList.add("active");
+            }
+            var sideItems = document.querySelectorAll(".menu-item[data-target]");
+            for (var s = 0; s < sideItems.length; s++) {
+              sideItems[s].classList.toggle(
+                "active",
+                sideItems[s].getAttribute("data-target") === target
+              );
+            }
+            var navItems = strip.querySelectorAll(".hn-item[data-target], .hn-btn[data-target]");
+            for (var h = 0; h < navItems.length; h++) {
+              navItems[h].classList.toggle(
+                "is-active",
+                navItems[h].getAttribute("data-target") === target
+              );
+            }
+            var titleEl = document.getElementById("currentModuleTitle");
+            var menuItem = document.querySelector('.menu-item[data-target="' + target + '"]');
+            if (titleEl && menuItem) {
+              var text = menuItem.querySelector(".menu-text");
+              if (text) titleEl.textContent = text.textContent.trim();
+            }
+            var drawer = document.getElementById("appSidebar");
+            if (drawer) drawer.classList.remove("open-mobile");
+          }
+
           strip.addEventListener("click", function (e) {
             var btn = e.target.closest(".hn-btn");
             if (btn && strip.contains(btn)) {
+              // Primary buttons navigate directly; category buttons open a menu.
+              if (btn.hasAttribute("data-target")) {
+                e.preventDefault();
+                goTo(btn.getAttribute("data-target"));
+                return;
+              }
               var cat = btn.closest(".hn-cat");
+              if (!cat) return;
               var wasOpen = cat.classList.contains("is-open");
               closeAllMenus(wasOpen ? null : cat);
               if (!wasOpen) {
@@ -4176,44 +4271,7 @@ input:checked + .slider{background-color:var(--green);}
               return;
             }
 
-            var target = item.getAttribute("data-target");
-            if (!target) return;
-            closeAllMenus();
-
-            if (typeof window.setActiveModule === "function") {
-              try { window.setActiveModule(target); } catch (err) {}
-            }
-
-            var mods = document.querySelectorAll(".dashboard-module");
-            for (var m = 0; m < mods.length; m++) {
-              mods[m].classList.toggle("active", mods[m].id === target);
-            }
-            if (!document.getElementById(target)) {
-              var def = document.getElementById("dashboard-overview");
-              if (def) def.classList.add("active");
-            }
-            var sideItems = document.querySelectorAll(".menu-item[data-target]");
-            for (var s = 0; s < sideItems.length; s++) {
-              sideItems[s].classList.toggle(
-                "active",
-                sideItems[s].getAttribute("data-target") === target
-              );
-            }
-            var hnItems = strip.querySelectorAll(".hn-item[data-target]");
-            for (var h = 0; h < hnItems.length; h++) {
-              hnItems[h].classList.toggle(
-                "is-active",
-                hnItems[h].getAttribute("data-target") === target
-              );
-            }
-            var titleEl = document.getElementById("currentModuleTitle");
-            var menuItem = document.querySelector('.menu-item[data-target="' + target + '"]');
-            if (titleEl && menuItem) {
-              var text = menuItem.querySelector(".menu-text");
-              if (text) titleEl.textContent = text.textContent.trim();
-            }
-            var drawer = document.getElementById("appSidebar");
-            if (drawer) drawer.classList.remove("open-mobile");
+            goTo(item.getAttribute("data-target"));
           });
 
           document.addEventListener("click", function (e) {
@@ -5964,7 +6022,7 @@ input:checked + .slider{background-color:var(--green);}
                       <tbody id="aidMembersTableBody">
                         <tr>
                           <td
-                            colspan="6"
+                            colspan="7"
                             style="
                               text-align: center;
                               color: #90a4ae;
@@ -6754,7 +6812,7 @@ input:checked + .slider{background-color:var(--green);}
                   <tbody id="pending-batches-tbody">
                     <tr>
                       <td
-                        colspan="6"
+                        colspan="7"
                         style="text-align: center; color: #6c757d"
                       >
                         Loading...
@@ -6825,7 +6883,7 @@ input:checked + .slider{background-color:var(--green);}
                     );
                     if (!data.batches || !data.batches.length) {
                       tbody.innerHTML =
-                        '<tr><td colspan="6" style="text-align:center;color:#6c757d;">No pending payroll batches.</td></tr>';
+                        '<tr><td colspan="7" style="text-align:center;color:#6c757d;">No pending payroll batches.</td></tr>';
                       return;
                     }
                     tbody.innerHTML = data.batches
@@ -7305,7 +7363,8 @@ input:checked + .slider{background-color:var(--green);}
                 </div>
                 <div id="mdhm-dept-filter"></div>
                 <div class="mdhm-selection-toolbar">
-                  <label class="mdhm-select-all"><input type="checkbox" onchange="mdhmToggleAll(this.checked)" /><span>Select Unpaid Members</span></label>
+                  <button type="button" class="btn-outline" id="mdhm-unpaid-only" onclick="mdhmToggleUnpaidOnly()" style="padding:2px 10px; font-size:0.78rem;">Unpaid Only <span style="color:#8a949e;">off</span></button>
+                  <label class="mdhm-select-all"><input type="checkbox" onchange="mdhmToggleAll(this.checked)" /><span>Select Unpaid Members <span id="mdhm-unpaid-count">(0)</span></span></label>
                   <span>Selected: <strong id="mdhm-selected-count">0</strong></span>
                   <span>Selected Unpaid Total: <strong id="mdhm-selected-outstanding">₱0.00</strong></span>
                 </div>
@@ -7355,13 +7414,23 @@ input:checked + .slider{background-color:var(--green);}
                   <i class="fas fa-rotate"></i> Refresh
                 </button>
               </div>
-              <div class="table-wrap">
-                <table class="data">
-                  <thead><tr><th>Recipient</th><th>Aid Case</th><th>Status</th><th style="text-align:center;">Collected</th><th style="text-align:center;">Set-Aside</th><th>Action</th></tr></thead>
-                  <tbody id="audUnfiledBody"><tr><td colspan="6"><div class="atk-empty">Loading...</div></td></tr></tbody>
-                </table>
-              </div>
-            </div>
+                  <div class="table-wrap">
+                    <table class="data">
+                      <thead><tr><th style="width:34px; text-align:center;">✓</th><th>Recipient</th><th>Aid Case</th><th>Status</th><th style="text-align:center;">Collected</th><th style="text-align:center;">Set-Aside</th><th>Action</th></tr></thead>
+                      <tbody id="audUnfiledBody"><tr><td colspan="7"><div class="atk-empty">Loading...</div></td></tr></tbody>
+                    </table>
+                  </div>
+                  <div class="mdhm-selection-toolbar" style="padding:8px 16px 4px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <label class="mdhm-select-all" style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:0.8rem; color:#5b6675;">
+                      <input type="checkbox" id="audUnfiledSelectAll" onchange="audUnfiledToggleAll(this.checked)" style="width:16px;height:16px;margin:0;accent-color:#c2185b;"/>
+                      <span>Select All (<span id="audUnfiledTotal">0</span>)</span>
+                    </label>
+                    <button type="button" class="btn-brand btn-brand-primary" id="audUnfiledNotifyBtn" onclick="audUnfiledNotifySelected()" disabled style="padding:4px 12px; font-size:0.8rem;">
+                      <i class="fas fa-paper-plane"></i> Notify Selected (<span id="audUnfiledSelCount">0</span>)
+                    </button>
+                    <span id="audUnfiledSummary" style="font-size:0.78rem; color:#5b6675; margin-left:auto;"></span>
+                  </div>
+                </div>
             <script>
             (function () {
               "use strict";
@@ -7379,6 +7448,19 @@ input:checked + .slider{background-color:var(--green);}
                 var m = document.cookie.match("(^|;)\\s*" + name + "\\s*=\\s*([^;]+)");
                 return m ? m.pop() : "";
               }
+              function fetchJSON(url) {
+                var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+                var timer = controller ? setTimeout(function () { controller.abort(); }, 15000) : null;
+                return fetch(url, {
+                  credentials: "same-origin",
+                  signal: controller ? controller.signal : undefined
+                }).then(function (res) {
+                  if (!res.ok) throw new Error("Request failed (" + res.status + ").");
+                  return res.json();
+                }).finally(function () {
+                  if (timer) clearTimeout(timer);
+                });
+              }
               var FILED_OUT = ["pending_release", "released", "completed", "complete", "repayment", "rejected"];
               function pretty(s) {
                 var v = String(s || "").trim() || "tracking";
@@ -7387,27 +7469,40 @@ input:checked + .slider{background-color:var(--green);}
               window.audUnfiledLoad = async function () {
                 var tb = document.getElementById("audUnfiledBody");
                 if (!tb) return;
-                tb.innerHTML = '<tr><td colspan="6"><div class="atk-empty"><i class="fas fa-spinner fa-spin"></i> Loading...</div></td></tr>';
+                window.audUnfiledMap = new Map();
+                window.audUnfiledSelected = new Set();
+                tb.innerHTML = '<tr><td colspan="7"><div class="atk-empty"><i class="fas fa-spinner fa-spin"></i> Loading...</div></td></tr>';
                 try {
                   var results = await Promise.all([
-                    fetch("/api/treasurer/approved-aid-posts/", { credentials: "same-origin" }).then(function (r) { return r.json(); }).catch(function () { return null; }),
-                    fetch("/api/treasurer/aid-release/unfiled-setasides/", { credentials: "same-origin" }).then(function (r) { return r.json(); }).catch(function () { return null; })
+                    fetchJSON("/api/treasurer/approved-aid-posts/"),
+                    fetchJSON("/api/treasurer/aid-release/unfiled-setasides/")
                   ]);
                   var posts = results[0], extra = results[1];
                   var rows = (((posts && posts.posts) || []).concat((extra && extra.unfiled) || []))
                     .filter(function (p) { return FILED_OUT.indexOf(String(p.finish_status || "").toLowerCase()) === -1; });
                   if (!rows.length) {
-                    tb.innerHTML = '<tr><td colspan="6"><div class="atk-empty">All aid cases filed — nothing waiting.</div></td></tr>';
+                    tb.innerHTML = '<tr><td colspan="7"><div class="atk-empty">All aid cases filed — nothing waiting.</div></td></tr>';
                     return;
                   }
                   tb.innerHTML = rows.map(function (p) {
                     var isItem = p.post_id == null;
                     var kind = isItem ? "item" : "post";
                     var refId = isItem ? (p.assessment_item_id || 0) : p.post_id;
+                    var key = kind + ":" + refId;
                     var recipient = ((p.is_external && (p.external_display || p.member_name)) ? (p.external_display || p.member_name) : (p.member_name || "\u2014"));
                     var caseLabel = (p.aid_label || "Aid") + (p.case_suffix ? " \u00B7 " + p.case_suffix : (p.post_id ? " \u00B7 Post #" + p.post_id : ""));
                     var canNotify = !!refId;
+                    window.audUnfiledMap.set(key, {
+                      kind: kind, refId: refId,
+                      recipient: recipient,
+                      aidLabel: (p.aid_label || "Aid"),
+                      caseSuffix: (p.case_suffix || ""),
+                      collected: parseFloat(p.total_collected || 0),
+                      setAside: parseFloat(p.set_aside_available || 0)
+                    });
+                    var checked = window.audUnfiledSelected.has(key) ? ' checked="checked"' : "";
                     return "<tr>" +
+                      '<td style="text-align:center;"><input type="checkbox" class="aud-unfiled-check" data-key="' + esc(key) + '"' + checked + ' onchange="audUnfiledToggle(this.getAttribute(\'data-key\'), this.checked)"/></td>' +
                       "<td><b>" + esc(recipient) + "</b></td><td>" + esc(caseLabel) + "</td>" +
                       '<td><span class="atk-chip atk-chip-pending">' + esc(pretty(p.finish_status)) + "</span></td>" +
                       '<td style="text-align:center;">' + peso(p.total_collected || 0) + "</td>" +
@@ -7416,8 +7511,9 @@ input:checked + .slider{background-color:var(--green);}
                         ? '<button type="button" class="atk-notify-btn" data-kind="' + kind + '" data-ref="' + refId + '" data-recipient="' + esc(recipient) + '" data-aid="' + esc(p.aid_label || "Aid") + '" data-case="' + esc(p.case_suffix || "") + '" data-collected="' + (parseFloat(p.total_collected || 0)) + '" data-setaside="' + (parseFloat(p.set_aside_available || 0)) + '" onclick="audNotifyFile(this)"><i class="fas fa-paper-plane"></i> Notify Treasurer</button>'
                         : '<span style="font-size:0.75rem;color:#9ca3af;">—</span>') + "</td></tr>";
                   }).join("");
+                  window.audUnfiledUpdateToolbar();
                 } catch (e) {
-                  tb.innerHTML = '<tr><td colspan="6"><div class="atk-empty">Could not load unfiled aids.</div></td></tr>';
+                  tb.innerHTML = '<tr><td colspan="7"><div class="atk-empty">Could not load unfiled aids.</div></td></tr>';
                 }
               };
               window.audNotifyFile = async function (btn) {
@@ -7452,11 +7548,94 @@ input:checked + .slider{background-color:var(--green);}
                     btn.innerHTML = old;
                   }
                 } catch (e) {
-                  if (typeof window.aidTrackToast === "function") window.aidTrackToast("Network error — please try again.", false);
+                if (typeof window.aidTrackToast === "function") window.aidTrackToast("Network error — please try again.", false);
                   btn.disabled = false;
                   btn.innerHTML = old;
                 }
               };
+
+              window.audUnfiledToggle = function (key, checked) {
+                if (!window.audUnfiledMap) return;
+                if (checked) window.audUnfiledSelected.add(key);
+                else window.audUnfiledSelected.delete(key);
+                window.audUnfiledUpdateToolbar();
+              };
+
+              window.audUnfiledToggleAll = function (checked) {
+                if (!window.audUnfiledMap) return;
+                if (checked) {
+                  window.audUnfiledMap.forEach(function (v, k) { window.audUnfiledSelected.add(k); });
+                } else {
+                  window.audUnfiledSelected.clear();
+                }
+                document.querySelectorAll(".aud-unfiled-check").forEach(function (cb) {
+                  cb.checked = window.audUnfiledSelected.has(cb.getAttribute("data-key"));
+                });
+                window.audUnfiledUpdateToolbar();
+              };
+
+              window.audUnfiledUpdateToolbar = function () {
+                var n = window.audUnfiledSelected ? window.audUnfiledSelected.size : 0;
+                var total = window.audUnfiledMap ? window.audUnfiledMap.size : 0;
+                var selCountEl = document.getElementById("audUnfiledSelCount");
+                var selBtn = document.getElementById("audUnfiledNotifyBtn");
+                var selAll = document.getElementById("audUnfiledSelectAll");
+                var totalEl = document.getElementById("audUnfiledTotal");
+                var summaryEl = document.getElementById("audUnfiledSummary");
+                if (selCountEl) selCountEl.textContent = n;
+                if (selBtn) selBtn.disabled = n === 0;
+                if (totalEl) totalEl.textContent = total;
+                if (selAll) selAll.checked = n > 0 && n === total;
+                if (summaryEl) summaryEl.textContent = n ? n + " selected" : "";
+              };
+
+              window.audUnfiledNotifySelected = async function () {
+                if (!window.audUnfiledSelected || !window.audUnfiledSelected.size) return;
+                var items = [];
+                window.audUnfiledSelected.forEach(function (key) {
+                  var v = window.audUnfiledMap.get(key);
+                  if (v) items.push({
+                    kind: v.kind, item_id: v.refId,
+                    recipient: v.recipient, aid_label: v.aidLabel,
+                    case_suffix: v.caseSuffix, collected: v.collected, set_aside: v.setAside
+                  });
+                });
+                var btn = document.getElementById("audUnfiledNotifyBtn");
+                var old = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending...';
+                try {
+                  var res = await fetch("/api/auditor/unfiled-aids/notify-bulk/", {
+                    method: "POST", credentials: "same-origin",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": cookie("csrftoken") },
+                    body: JSON.stringify({ items: items })
+                  });
+                  var data = await res.json().catch(function () { return {}; });
+                  if (data && data.ok) {
+                    var summary = data.sent + " sent";
+                    if (data.skipped) summary += ", " + data.skipped + " skipped";
+                    if (data.failed) summary += ", " + data.failed + " failed";
+                    if (typeof window.aidTrackToast === "function") window.aidTrackToast("Bulk notify — " + summary, data.failed ? false : true);
+                    // Clear selection after a successful bulk send.
+                    window.audUnfiledSelected.clear();
+                    document.querySelectorAll(".aud-unfiled-check").forEach(function (cb) { cb.checked = false; });
+                    if (document.getElementById("audUnfiledSelectAll")) document.getElementById("audUnfiledSelectAll").checked = false;
+                  } else {
+                    if (typeof window.aidTrackToast === "function") window.aidTrackToast(data.error || "Bulk notify failed.", false);
+                  }
+                } catch (e) {
+                  if (typeof window.aidTrackToast === "function") window.aidTrackToast("Network error — please try again.", false);
+                } finally {
+                  btn.disabled = false;
+                  btn.innerHTML = old;
+                  window.audUnfiledUpdateToolbar();
+                  // Refresh rows so sent items reflect their new (already expedited) state;
+                  // the reload also clears any lingering selection.
+                  window.audUnfiledLoad();
+                }
+              };
+              // Load immediately so the table does not depend on a tab-switch event.
+              window.audUnfiledLoad();
             })();
             </script>
 
@@ -7860,7 +8039,7 @@ input:checked + .slider{background-color:var(--green);}
               <div class="table-wrap">
                 <table class="data">
                   <thead><tr><th>Name</th><th>Department</th><th>Status</th><th>Join Date</th><th>Last Payment</th><th>Actions</th></tr></thead>
-                  <tbody id="memberRegBody"><tr><td colspan="6" style="text-align:center;color:#8b93a1;">Loading...</td></tr></tbody>
+                  <tbody id="memberRegBody"><tr><td colspan="7" style="text-align:center;color:#8b93a1;">Loading...</td></tr></tbody>
                 </table>
                 <div id="memberRegPager" style="display:flex;justify-content:center;align-items:center;gap:10px;margin-top:12px;"></div>
               </div>
@@ -8585,7 +8764,7 @@ input:checked + .slider{background-color:var(--green);}
     <div class="table-wrap">
       <table class="data">
         <thead><tr><th>Reference</th><th>Aid Paid</th><th>Repayment Required</th><th>Collected</th><th>Remaining</th><th>Status</th></tr></thead>
-        <tbody id="nxRepaymentBody"><tr><td colspan="6"><div class="empty-state">Loading...</div></td></tr></tbody>
+        <tbody id="nxRepaymentBody"><tr><td colspan="7"><div class="empty-state">Loading...</div></td></tr></tbody>
       </table>
     </div>
   </div>
@@ -8597,10 +8776,10 @@ input:checked + .slider{background-color:var(--green);}
     <script src="{% static 'js/Auditor/toast.js' %}?v=20260902bust5"></script>
     <script src="{% static 'js/shared/top_center_banner.js' %}?v=20260927tcb3"></script>
     <script>window.CAUFA_WARN_AUDIO_URL = "{% static 'audio/friendlyAlarm/loopAlarm.mp3' %}";</script>
-    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261015zt15"></script>
+    <script src="{% static 'js/shared/zero_trust.js' %}?v=20261026otp9"></script>
     <script src="{% static 'js/status-utils.js' %}?v=20260902bust5"></script>
     <script src="{% static 'js/shared/fund_display.js' %}?v=20260902bust5"></script>
-    <script src="{% static 'js/Auditor/auditor_dashboard.js' %}?v=20260928aud23"></script>
+    <script src="{% static 'js/Auditor/auditor_dashboard.js' %}?v=20261031aud24"></script>
     <script src="{% static 'js/shared/sidebar_peek.js' %}?v=20260928sp2"></script>
     <script src="{% static 'js/Auditor/visualization_data.js' %}?v=20260902bust5"></script>
     <script src="{% static 'js/Auditor/aid_inspection_panel.js' %}?v=20260902bust5"></script>
@@ -8618,7 +8797,7 @@ input:checked + .slider{background-color:var(--green);}
     <script src="{% static 'js/Auditor/realtime_tables.js' %}?v=20260930rt1"></script>
     <script src="{% static 'js/Auditor/pending_banners.js' %}?v=20260927pb1"></script>
     <script src="{% static 'js/shared/fund_overview.js' %}?v=20260913fx12"></script>
-    <script src="{% static 'js/Auditor/deduction_compliance.js' %}?v=20260914dc8"></script>
+    <script src="{% static 'js/Auditor/deduction_compliance.js' %}?v=20261026p2"></script>
     <script src="{% static 'js/shared/member_ledger_history.js' %}?v=20260913mlh8"></script>
     <script>
       window.WS_AUTH_TOKEN = "{{ access_token|escapejs }}";
@@ -9997,7 +10176,7 @@ input:checked + .slider{background-color:var(--green);}
   window.nxLoadRepayment = async function(silent){
     var b = document.getElementById("nxRepaymentBody");
     if(!b) return;
-    if(!silent) b.innerHTML = '<tr><td colspan="6"><div class="empty-state">Loading...</div></td></tr>';
+    if(!silent) b.innerHTML = '<tr><td colspan="7"><div class="empty-state">Loading...</div></td></tr>';
     var posts = await fetch("/api/auditor/approved-aid-posts/", {credentials:"same-origin"}).then(r=>r.json()).catch(()=>null);
     var rows = ((posts&&posts.posts)||[]).filter(function(p){ return p.paid_with_funds; }).map(function(p){
       var req = parseFloat(p.total_expected||0); return {ref:p.reference_number||"",amountPaid:req,required:req,collected:parseFloat(p.total_collected||0)};
@@ -10006,7 +10185,7 @@ input:checked + .slider{background-color:var(--green);}
       var rem = Math.max(r.required-r.collected,0);
       return '<tr><td>'+r.ref+'</td><td>'+fmtPeso(r.amountPaid)+'</td><td>'+fmtPeso(r.required)+'</td><td>'+fmtPeso(r.collected)+'</td><td>'+fmtPeso(rem)+'</td>'+
         '<td>'+(rem<=0?'<span class="badge approved">Completed</span>':'<span class="badge pending">Collecting</span>')+'</td></tr>';
-    }).join("") : '<tr><td colspan="6"><div class="empty-state">No repayment tracking needed.</div></td></tr>';
+    }).join("") : '<tr><td colspan="7"><div class="empty-state">No repayment tracking needed.</div></td></tr>';
   };
 })();
 </script>

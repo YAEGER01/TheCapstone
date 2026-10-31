@@ -307,8 +307,8 @@
       '  <div class="zt-modal-icon">🛡</div>' +
       '  <h3>Additional verification required</h3>' +
       '  <p class="zt-modal-reason"></p>' +
-      '  <p class="zt-modal-sent">We sent a 6-digit code to your email. Enter it below to continue.</p>' +
-      '  <input id="zt-otp-input" class="zt-otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" />' +
+      '  <p class="zt-modal-sent">We sent a 6-digit code to your email. Enter it below to continue — an authenticator-app code or a saved backup code works too.</p>' +
+      '  <input id="zt-otp-input" class="zt-otp-input" type="text" inputmode="text" autocomplete="one-time-code" maxlength="9" placeholder="000000 or ####-####" />' +
       '  <div class="zt-modal-error" hidden></div>' +
       '  <div class="zt-modal-actions">' +
       '    <button type="button" id="zt-verify-btn" class="zt-btn zt-btn-primary">Verify</button>' +
@@ -389,7 +389,7 @@
   async function submitOtp() {
     var input = document.getElementById("zt-otp-input");
     var code = (input && input.value || "").trim();
-    if (!code) { modalError("Enter the 6-digit code from your email."); return; }
+    if (!code) { modalError("Enter the 6-digit code, authenticator code, or a saved backup code."); return; }
     var btn = document.getElementById("zt-verify-btn");
     if (btn) { btn.disabled = true; btn.textContent = "Verifying…"; }
     try {
@@ -546,15 +546,10 @@
       '  <div class="zt-warn-bar"><div id="zt-lock-warn-fill"></div></div>' +
       '  <p class="zt-warn-sub">Your screen locks when the timer ends. Move the mouse, press any key, or stay signed in.</p>' +
       '  <button type="button" class="zt-warn-btn" id="zt-lock-warn-stay">Stay signed in</button>' +
-      '  <button type="button" class="zt-warn-linkbtn" id="zt-lock-warn-test">Test sound</button>' +
-      '  <p class="zt-warn-testmsg" id="zt-lock-warn-testmsg" aria-live="polite"></p>' +
       "</div>";
     document.body.appendChild(overlay);
     overlay.querySelector("#zt-lock-warn-stay").addEventListener("click", function () {
       resetIdleTimer();  // cancels the warning and re-arms the idle timer
-    });
-    overlay.querySelector("#zt-lock-warn-test").addEventListener("click", function () {
-      testWarnAudio();  // a click is a gesture: allowed even under strict autoplay
     });
     return overlay;
   }
@@ -852,60 +847,6 @@
     } catch (e) { chimeBeeps(); }
   }
 
-  // On-demand sound check, wired to the "Test sound" button on the warning
-  // overlay. A click IS a user gesture, so playback here is always allowed
-  // by autoplay policy — if this stays silent, the problem is the file, the
-  // URL, or the device (not permissions).
-  function testWarnAudio() {
-    var msgEl = document.getElementById("zt-lock-warn-testmsg");
-    var say = function (t) {
-      if (msgEl) msgEl.textContent = t;
-      try { if (window.console && console.log) console.log("[ZT] alarm test: " + t); } catch (e) {}
-    };
-    say("Playing test sound…");
-    var a = null;
-    try {
-      a = new Audio(getWarnAudioUrl());
-      try { a.muted = false; a.volume = 1.0; } catch (e) { /* never test muted */ }
-      try { a.setAttribute("data-zt-warn", "1"); } catch (e) { /* best-effort */ }
-    } catch (e) {
-      say("Could not create audio. (" + e + ")");
-      return;
-    }
-    var done = false;
-    var okTimer = setTimeout(function () {
-      if (done) return;
-      done = true;
-      try { a.pause(); } catch (e) { /* best-effort */ }
-      say("Test finished. Heard nothing? Check speakers/volume and the file URL below.");
-      ztAlarmDiag();
-    }, 3000);
-    try {
-      a.onerror = function () {
-        if (done) return;
-        done = true;
-        clearTimeout(okTimer);
-        say("Audio FILE failed to load (" + (a.currentSrc || getWarnAudioUrl()) + "). Check that the URL returns the mp3.");
-        ztAlarmDiag();
-      };
-      var p = a.play();
-      if (p && typeof p.then === "function") {
-        p.then(function () {
-          if (done) return;
-          say("Playing… (test stops in 3s)");
-        }, function (err) {
-          if (done) return;
-          done = true;
-          clearTimeout(okTimer);
-          say("Playback rejected (" + ((err && err.name) || "error") + ") even from a click — check browser sound permissions for this site.");
-          ztAlarmDiag();
-        });
-      }
-    } catch (e) {
-      if (!done) { done = true; clearTimeout(okTimer); say("Playback threw (" + e + ")."); }
-    }
-  }
-
   // Diagnostics for "no sound" reports: run ztAlarmDiag() in the console
   // while the warning shows (or after) and send the table.
   function ztAlarmDiag() {
@@ -997,7 +938,7 @@
       "  </div>" +
       '  <div class="zt-lock-panel" id="zt-lock-otp-panel" hidden>' +
       '    <p class="zt-lock-hint" id="zt-lock-otp-hint"></p>' +
-      '    <input class="zt-lock-otp" id="zt-lock-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" />' +
+      '    <input class="zt-lock-otp" id="zt-lock-otp" type="text" inputmode="text" autocomplete="one-time-code" maxlength="9" placeholder="000000 or ####-####" />' +
       '    <div class="zt-lock-error" id="zt-lock-error-otp"></div>' +
       '    <button type="button" id="zt-lock-otp-btn" class="zt-lock-btn">Unlock</button>' +
       '    <button type="button" id="zt-lock-resend-btn" class="zt-lock-linkbtn">Resend code</button>' +
@@ -1032,7 +973,7 @@
   function otpHintText() {
     var email = state.maskedEmail ? state.maskedEmail : "your registered ISU email";
     return "A 6-digit code is sent to your registered ISU email " + email +
-      ". Enter the code to unlock this page.";
+      ". Enter the code to unlock this page — an authenticator-app code or a saved backup code works too.";
   }
 
   function lockError(id, msg) {
@@ -1173,7 +1114,7 @@
 
   async function submitLockOtp() {
     var code = document.getElementById("zt-lock-otp").value.trim();
-    if (!code) { lockError("zt-lock-error-otp", "Enter the 6-digit code from your email."); return; }
+    if (!code) { lockError("zt-lock-error-otp", "Enter the 6-digit code, authenticator code, or a saved backup code."); return; }
     await submitLockUnlock({ otp: code }, "zt-lock-error-otp", true);
   }
 
@@ -1318,8 +1259,6 @@
   window.ztRefreshBadge = pollStatus;
   window.ztLockNow = function () { engageLock(true); };
   window.ztTestWarning = function () { startLockWarning(); };  // on-demand 15s warning (no idling needed)
-  window.ztTestAlarm = testWarnAudio;  // on-demand alarm sound check (best from a click)
-  window.ztAlarmDiag = ztAlarmDiag;  // console diagnostics for "no sound" reports
   window.ztCancelWarning = function () { cancelLockWarning(); resetIdleTimer(); };
 
   if (document.readyState === "loading") {

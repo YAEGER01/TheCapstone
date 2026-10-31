@@ -20,7 +20,8 @@ from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from core_system.auth_utils import hash_password, validate_new_password, verify_pin
 from core_system.constants.policy_constants import ACTIVE_MEMBERSHIP_STATUSES
 from core_system.guards import require_role
-from core_system.shared_view_utils import parse_aware_datetime
+from core_system.shared_view_utils import document_file_bytes, parse_aware_datetime
+from core_system.secure_upload import SecureUploadError, validate_and_store
 from core_system.models import (
     Member, OfficerUser, Attendance, Event, Document,
     Minutes, Announcement, Department, CertificateSettings, Certificate,
@@ -811,13 +812,10 @@ def secretary_document_upload(request: HttpRequest):
         import os
         from django.conf import settings
         
-        upload_dir = os.path.join(settings.MEDIA_ROOT, 'documents')
-        os.makedirs(upload_dir, exist_ok=True)
-        
-        file_path = os.path.join(upload_dir, file.name)
-        with open(file_path, 'wb+') as destination:
-            for chunk in file.chunks():
-                destination.write(chunk)
+        try:
+            saved = validate_and_store(file, subdir="documents")
+        except SecureUploadError as exc:
+            return JsonResponse({'ok': False, 'error': exc.message}, status=exc.status)
         
         document = Document.objects.create(
             title=title,
@@ -826,10 +824,10 @@ def secretary_document_upload(request: HttpRequest):
             category=category or document_type,
             keywords=keywords,
             tags=tags,
-            file_path=file_path,
-            file_name=file.name,
-            file_size=file.size,
-            file_type=(file.content_type or 'application/octet-stream')[:50],
+            file_path=saved["stored_name"],
+            file_name=saved["original_name"],
+            file_size=saved["size"],
+            file_type=saved["mime"][:50],
             is_public_visible=is_public_visible,
             uploaded_by_user_id_FK=officer
         )
@@ -2169,10 +2167,10 @@ def secretary_document_replace(request: HttpRequest):
             category=old_doc.category,
             keywords=old_doc.keywords,
             tags=old_doc.tags,
-            file_path=file_path,
-            file_name=file.name,
-            file_size=file.size,
-            file_type=(file.content_type or 'application/octet-stream')[:50],
+            file_path=saved["stored_name"],
+            file_name=saved["original_name"],
+            file_size=saved["size"],
+            file_type=saved["mime"][:50],
             version=new_version,
             uploaded_by_user_id_FK=officer,
         )
@@ -2284,13 +2282,11 @@ def secretary_document_preview(request: HttpRequest):
         if not document_id:
             return JsonResponse({'ok': False, 'error': 'document_id required'}, status=400)
         doc = Document.objects.get(document_id_PK=document_id)
-        if not os.path.exists(doc.file_path):
+        content, content_type, filename = document_file_bytes(doc)
+        if content is None:
             return JsonResponse({'ok': False, 'error': 'File not found on disk'}, status=404)
-        with open(doc.file_path, 'rb') as f:
-            content = f.read()
-        content_type = doc.file_type or 'application/octet-stream'
         response = HttpResponse(content, content_type=content_type)
-        response['Content-Disposition'] = f'inline; filename="{doc.file_name}"'
+        response['Content-Disposition'] = f'inline; filename="{filename}"'
         response['X-Frame-Options'] = 'SAMEORIGIN'
         return response
     except Document.DoesNotExist:
@@ -2309,13 +2305,11 @@ def secretary_document_download(request: HttpRequest):
         if not document_id:
             return JsonResponse({'ok': False, 'error': 'document_id required'}, status=400)
         doc = Document.objects.get(document_id_PK=document_id)
-        if not os.path.exists(doc.file_path):
+        content, content_type, filename = document_file_bytes(doc)
+        if content is None:
             return JsonResponse({'ok': False, 'error': 'File not found on disk'}, status=404)
-        with open(doc.file_path, 'rb') as f:
-            content = f.read()
-        content_type = doc.file_type or 'application/octet-stream'
         response = HttpResponse(content, content_type=content_type)
-        response['Content-Disposition'] = f'attachment; filename="{doc.file_name}"'
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
     except Document.DoesNotExist:
         return JsonResponse({'ok': False, 'error': 'Document not found'}, status=404)

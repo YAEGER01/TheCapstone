@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.utils import timezone
+
 from core_system.constants.policy_constants import (
     get_membership_fee_amount,
     is_retired_member,
@@ -53,11 +55,17 @@ def _normalize_classification(value) -> str:
 def assessment_item_required_amount(item, classification: str) -> Decimal:
     """Required amount for one assessment item and one classification.
 
-    Retired members owe nothing. This is the same classification-aware rule
-    the Treasurer recording flow enforces.
+    Teaching members owe every item. Non-Teaching members owe aid-fund items
+    but not the monthly-due item. Retired members owe nothing. This mirrors
+    the Treasurer recording flow.
     """
     normalized = _normalize_classification(classification)
     if normalized == "Retired":
+        return Decimal("0.00")
+    if (
+        normalized == "Non-Teaching"
+        and item.purpose == AssessmentItem.PURPOSE_MONTHLY_DUE
+    ):
         return Decimal("0.00")
     return Decimal(str(item.amount or 0))
 
@@ -67,7 +75,8 @@ def _recorded_member_classification(member_assessment, assessment, member) -> st
 
     Member records intentionally stay in the system after retirement or a
     classification change. The stored standard assessment reveals whether the
-    member owed the full assessment or nothing at all.
+    member owed the full assessment, aid only (Non-Teaching), or nothing at
+    all (Retired).
     """
     current = _normalize_classification(getattr(member, "member_classification", None))
     if assessment is None:
@@ -89,6 +98,8 @@ def _recorded_member_classification(member_assessment, assessment, member) -> st
     if monthly_due > 0:
         if standard == total:
             return "Teaching"
+        if standard == total - monthly_due:
+            return "Non-Teaching"
         for allocation in member_assessment.allocations.all():
             item = allocation.assessment_item_id_FK
             if (
@@ -302,7 +313,9 @@ def member_deduction_overview(member) -> dict | None:
     outstanding balance is the lifetime net across every approved month (see
     member_lifetime_owed), so late/backdated recordings can never leave a
     phantom balance or double-collect a frozen debt. Retired members keep
-    their paid history, but their current obligation is zero.
+    their paid history, but their current obligation is zero. Non-Teaching
+    members keep any aid-fund outstanding from approved assessments because
+    only their monthly-due line is zeroed.
     """
     records = approved_member_assessments(member)
     if not records.exists():
@@ -317,6 +330,15 @@ def member_deduction_overview(member) -> dict | None:
         "months_recorded": records.count(),
         "total_paid": round(
             sum(float(record.actual_deduction or 0) for record in records), 2
+        ),
+        "current_year_total_paid": round(
+            sum(
+                float(record.actual_deduction or 0)
+                for record in records
+                if record.assessment_id_FK and record.assessment_id_FK.month
+                and record.assessment_id_FK.month.year == timezone.now().year
+            ),
+            2,
         ),
         "outstanding_balance": outstanding,
         "latest_month": latest.assessment_id_FK.month_label,

@@ -29,6 +29,7 @@ from core_system.api_utils import member_to_json
 
 from core_system.guards import check_zero_trust, require_officer_session, require_role
 from core_system.officer_pin import require_action_pin_view
+from core_system.secure_upload import SecureUploadError
 from core_system.member_views import MEMBER_FAMILY_CATEGORIES
 from core_system.aid_setaside import (
     AID_PURPOSES,
@@ -86,6 +87,7 @@ from core_system.constants.policy_constants import (
     get_membership_fee_amount,
     get_monthly_dues_amount,
     is_exempt_from_dues_and_aid,
+    is_exempt_from_monthly_dues,
     is_retired_member,
 )
 from core_system.constants.status_constants import RegistrationStatus, Status
@@ -288,7 +290,7 @@ def treasurer_dashboard(request):
         .values_list("member_id_FK__department", "dues_paid")
     )
     dept_fees_paid = dict(
-        MembershipFee.objects.filter(payment_status__in=["Full Payment", "Partial"])
+        MembershipFee.objects.filter(payment_status__in=["Paid", "Full Payment", "Partial"])
         .values("member_id_FK__department")
         .annotate(fees_paid=Count("member_id_FK", distinct=True))
         .values_list("member_id_FK__department", "fees_paid")
@@ -1219,8 +1221,8 @@ def treasurer_member_batch_upload(request):
     account with an auto-generated password emailed to the ISU address.
     Expected columns (header row, order-independent):
         first_name, middle_initial, last_name, username (Employee/Faculty ID),
-        email, contact_number, department, position, membership_category,
-        amount (new members), payment_method, payment_date
+        email, contact_number, department, position, classification,
+        membership_category, amount (new members), payment_method, payment_date
     """
     guard = require_role(request, role=["Treasurer", "Auditor", "President"])
     if guard is not None:
@@ -1301,6 +1303,7 @@ def treasurer_member_batch_upload(request):
         "prof_contact": ("prof_contact", "contact_number", "contactnumber", "contact", "mobile", "mobile_number", "phone"),
         "prof_dept": ("prof_dept", "department", "dept"),
         "prof_pos": ("prof_pos", "position", "rank", "position_rank"),
+        "classification": ("classification", "member_classification", "member_category"),
         "membership_category": ("membership_category", "membership_type", "membership", "membership_status"),
         "enrollment_amount": ("enrollment_amount", "amount", "membership_fee", "fee"),
         "payment_method": ("payment_method", "payment"),
@@ -3147,6 +3150,11 @@ def _process_monthly_dues_entry(request, payment_type, **kwargs):
     ret = check_member_not_retired(member)
     if ret:
         return ret
+    if is_exempt_from_monthly_dues(member):
+        return JsonResponse({
+            "ok": False,
+            "error": "Non-Teaching members are not part of monthly-due collection; record aid-fund assessments instead.",
+        }, status=400)
 
     officer = resolve_officer_from_session(request)
     if officer is None:
@@ -3163,44 +3171,55 @@ def _process_monthly_dues_entry(request, payment_type, **kwargs):
         if not ref:
             return JsonResponse({"ok": False, "error": "Receipt / Reference Number is required."}, status=400)
 
-        with transaction.atomic():
-            if MonthlyDues.objects.filter(member_id_FK=member, month_covered=month).exists():
-                return JsonResponse(
-                    {"ok": False, "error": "Monthly dues already recorded for this member and month."},
-                    status=409,
+        try:
+            with transaction.atomic():
+                if MonthlyDues.objects.filter(member_id_FK=member, month_covered=month).exists():
+                    return JsonResponse(
+                        {"ok": False, "error": "Monthly dues already recorded for this member and month."},
+                        status=409,
+                    )
+                is_advance = month > timezone.now().strftime("%Y-%m")
+                dues = MonthlyDues.objects.create(
+                    member_id_FK=member,
+                    month_covered=month,
+                    amount=str(amount_decimal),
+                    payment_method=method,
+                    payment_status="Pending",
+                    payment_date=date_raw,
+                    receipt_number=ref,
+                    recorded_by_user_id_FK=officer,
+                    is_advance=is_advance,
+                    treasurer_status="Treasurer Approved",
+                    treasurer_id_FK=officer,
+                    treasurer_approved_at=timezone.now(),
+                    auditor_status="Pending Auditor Review",
                 )
-            is_advance = month > timezone.now().strftime("%Y-%m")
-            dues = MonthlyDues.objects.create(
-                member_id_FK=member,
-                month_covered=month,
-                amount=str(amount_decimal),
-                payment_method=method,
-                payment_status="Pending",
-                payment_date=date_raw,
-                receipt_number=ref,
-                recorded_by_user_id_FK=officer,
-                is_advance=is_advance,
-                treasurer_status="Treasurer Approved",
-                treasurer_id_FK=officer,
-                treasurer_approved_at=timezone.now(),
-                auditor_status="Pending Auditor Review",
-            )
-            TransactionVerification.objects.create(
-                table_name="monthly_dues",
-                record_id=dues.dues_id_PK,
-                verification_status="Pending Auditor Review",
-            )
-            if uploaded and getattr(uploaded, "size", 0) > 0:
-                _link_proof_to_record(uploaded, dues, officer)
-            _record_audit_trail(
-                table="monthly_dues",
-                record_id=dues.dues_id_PK,
-                action="CREATED",
-                actor=officer,
-                new={"member": member, "month_covered": month, "amount": str(amount_decimal),
-                     "payment_method": method, "payment_date": date_raw, "receipt_number": ref,
-                     "is_advance": is_advance},
-                ip=request.META.get("REMOTE_ADDR"),
+                TransactionVerification.objects.create(
+                    table_name="monthly_dues",
+                    record_id=dues.dues_id_PK,
+                    verification_status="Pending Auditor Review",
+                )
+                if uploaded and getattr(uploaded, "size", 0) > 0:
+                    _link_proof_to_record(uploaded, dues, officer)
+                _record_audit_trail(
+                    table="monthly_dues",
+                    record_id=dues.dues_id_PK,
+                    action="CREATED",
+                    actor=officer,
+                    new={"member": member, "month_covered": month, "amount": str(amount_decimal),
+                         "payment_method": method, "payment_date": date_raw, "receipt_number": ref,
+                         "is_advance": is_advance},
+                    ip=request.META.get("REMOTE_ADDR"),
+                )
+        except SecureUploadError as exc:
+            # The atomic block already rolled back the dues + verification rows;
+            # answer with the specific reason (409 for duplicates, 400 for bad
+            # files) instead of letting a SecureUploadError escape as a 500.
+            return proof_upload_blocked_response(
+                request, exc,
+                table="monthly_dues", record_id=0,
+                actor=officer, member=member,
+                filename=getattr(uploaded, "name", ""),
             )
         _broadcast_treasurer("monthly_dues")
         return JsonResponse({"ok": True, "dues": {
@@ -3230,50 +3249,58 @@ def _process_monthly_dues_entry(request, payment_type, **kwargs):
         except ValueError:
             return JsonResponse({"ok": False, "error": "Invalid deduction month format."}, status=400)
 
-        with transaction.atomic():
-            if MonthlyDues.objects.filter(member_id_FK=member, month_covered=month).exists():
-                return JsonResponse(
-                    {"ok": False, "error": "Monthly dues already recorded for this member and month."},
-                    status=409,
+        try:
+            with transaction.atomic():
+                if MonthlyDues.objects.filter(member_id_FK=member, month_covered=month).exists():
+                    return JsonResponse(
+                        {"ok": False, "error": "Monthly dues already recorded for this member and month."},
+                        status=409,
+                    )
+                is_advance = month > timezone.now().strftime("%Y-%m")
+                dues = MonthlyDues.objects.create(
+                    member_id_FK=member,
+                    month_covered=month,
+                    amount=str(amount_decimal),
+                    payment_method="Salary Deduction",
+                    payment_status="Pending",
+                    payment_date=payment_date,
+                    deduction_batch_reference=summary,
+                    remittance_reference=sal_ref,
+                    recorded_by_user_id_FK=officer,
+                    is_advance=is_advance,
+                    treasurer_status="Treasurer Approved",
+                    treasurer_id_FK=officer,
+                    treasurer_approved_at=timezone.now(),
+                    auditor_status="Pending Auditor Review",
                 )
-            is_advance = month > timezone.now().strftime("%Y-%m")
-            dues = MonthlyDues.objects.create(
-                member_id_FK=member,
-                month_covered=month,
-                amount=str(amount_decimal),
-                payment_method="Salary Deduction",
-                payment_status="Pending",
-                payment_date=payment_date,
-                deduction_batch_reference=summary,
-                remittance_reference=sal_ref,
-                recorded_by_user_id_FK=officer,
-                is_advance=is_advance,
-                treasurer_status="Treasurer Approved",
-                treasurer_id_FK=officer,
-                treasurer_approved_at=timezone.now(),
-                auditor_status="Pending Auditor Review",
-            )
-            TransactionVerification.objects.create(
-                table_name="monthly_dues",
-                record_id=dues.dues_id_PK,
-                verification_status="Pending Auditor Review",
-            )
-            if uploaded and getattr(uploaded, "size", 0) > 0:
-                _link_proof_to_record(uploaded, dues, officer)
+                TransactionVerification.objects.create(
+                    table_name="monthly_dues",
+                    record_id=dues.dues_id_PK,
+                    verification_status="Pending Auditor Review",
+                )
+                if uploaded and getattr(uploaded, "size", 0) > 0:
+                    _link_proof_to_record(uploaded, dues, officer)
 
-            # NOTE: MemberLedger is intentionally NOT written here. Monthly dues
-            # reach the ledger once — at President approval — so MemberLedger and
-            # FundTransaction always describe the same approved financial event.
+                # NOTE: MemberLedger is intentionally NOT written here. Monthly dues
+                # reach the ledger once — at President approval — so MemberLedger and
+                # FundTransaction always describe the same approved financial event.
 
-            _record_audit_trail(
-                table="monthly_dues",
-                record_id=dues.dues_id_PK,
-                action="CREATED",
-                actor=officer,
-                new={"member": member, "month_covered": month, "amount": str(amount_decimal),
-                     "payment_method": "Salary Deduction", "payment_date": str(payment_date),
-                     "deduction_batch_reference": summary, "remittance_reference": sal_ref},
-                ip=request.META.get("REMOTE_ADDR"),
+                _record_audit_trail(
+                    table="monthly_dues",
+                    record_id=dues.dues_id_PK,
+                    action="CREATED",
+                    actor=officer,
+                    new={"member": member, "month_covered": month, "amount": str(amount_decimal),
+                         "payment_method": "Salary Deduction", "payment_date": str(payment_date),
+                         "deduction_batch_reference": summary, "remittance_reference": sal_ref},
+                    ip=request.META.get("REMOTE_ADDR"),
+                )
+        except SecureUploadError as exc:
+            return proof_upload_blocked_response(
+                request, exc,
+                table="monthly_dues", record_id=0,
+                actor=officer, member=member,
+                filename=getattr(uploaded, "name", ""),
             )
         _broadcast_treasurer("monthly_dues")
         return JsonResponse({"ok": True, "dues": {
@@ -3568,8 +3595,13 @@ def treasurer_monthly_dues_tracking(request):
     
     logger.info(f"Loading dues tracking for year: {year_int}")
     
-    # Get all active members
-    members = Member.objects.exclude(membership_status__iexact="retired").order_by("full_name")
+    # Get all members with a monthly-due obligation
+    members = (
+        Member.objects.exclude(membership_status__iexact="retired")
+        .exclude(member_classification=Member.CLASSIFICATION_RETIRED)
+        .exclude(member_classification=Member.CLASSIFICATION_NON_TEACHING)
+        .order_by("full_name")
+    )
     logger.info(f"Found {members.count()} active members")
     
     # Get all monthly dues for the selected year
@@ -3811,6 +3843,7 @@ def treasurer_salary_bulk_preview(request: HttpRequest):
         Member.objects
         .exclude(membership_status__iexact="retired")
         .exclude(member_classification=Member.CLASSIFICATION_RETIRED)
+        .exclude(member_classification=Member.CLASSIFICATION_NON_TEACHING)
         .order_by("full_name")
     )
 
@@ -3903,6 +3936,20 @@ def treasurer_member_unpaid_months(request: HttpRequest, member_id: int):
         member = Member.objects.get(member_id_PK=member_id)
     except (Member.DoesNotExist, ValueError):
         return JsonResponse({"ok": False, "error": "Member not found."}, status=404)
+
+    if is_exempt_from_monthly_dues(member):
+        return JsonResponse({
+            "ok": True,
+            "unpaid_months": [],
+            "total_unpaid": 0,
+            "covered_months": [],
+            "exempted_months": [],
+            "exempt_reason": (
+                "Retired members owe no monthly dues."
+                if is_retired_member(member)
+                else "Non-Teaching members are not part of monthly-due collection."
+            ),
+        })
 
     # Get member's join date
     join_date = member.date_joined
@@ -4310,10 +4357,7 @@ def treasurer_salary_bulk_process(request: HttpRequest):
             if not member:
                 skipped += 1
                 continue
-            if str(member.membership_status).strip().casefold() == "retired" or (
-                str(member.member_classification).strip().casefold()
-                == "retired"
-            ):
+            if is_exempt_from_monthly_dues(member):
                 skipped += 1
                 continue
             if member.member_id_PK in already_covered:
@@ -5467,7 +5511,7 @@ def treasurer_member_profiles(request: HttpRequest):
       ?q=             matches name, employee ID, department, position, contact
                       (a comma splits surname/given parts, so
                       "Dela Cruz, Juan" matches "JUAN A DELA CRUZ")
-      ?classification=Teaching|Retired
+      ?classification=Teaching|Non-Teaching|Retired
       ?membership_status=Permanent|Temporary|...
       ?department=<name substring>
       ?page=&per_page=   (per_page capped at 100)
@@ -7025,11 +7069,7 @@ def treasurer_payroll_batch_create(request: HttpRequest):
         
         if category == "monthly_dues":
             member_obj = Member.objects.filter(member_id_PK=member_id).first()
-            if member_obj and (
-                str(member_obj.membership_status).strip().casefold() == "retired"
-                or str(member_obj.member_classification).strip().casefold()
-                == "retired"
-            ):
+            if member_obj and is_exempt_from_monthly_dues(member_obj):
                 continue
         if category == "monthly_dues" and month_covered:
             try:
@@ -7485,7 +7525,7 @@ def treasurer_payment_tracking_by_department(request: HttpRequest):
 
     dept_fees_paid = dict(
         MembershipFee.objects.filter(
-            payment_status__in=['Full Payment', 'Partial', 'Pending']
+            payment_status__in=['Paid', 'Full Payment', 'Partial', 'Pending']
         ).values('member_id_FK__department').annotate(
             fees_paid=Count('member_id_FK', distinct=True)
         ).values_list('member_id_FK__department', 'fees_paid')

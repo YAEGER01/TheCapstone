@@ -1,6 +1,7 @@
 ﻿from django.urls import path
 from . import views
 from . import member_views
+from . import superadmin_role_views
 from . import auditor_views
 from . import treasurer_views
 from . import president_views
@@ -518,6 +519,46 @@ urlpatterns = [
 
     # --- Superadmin Workspace Endpoints ---
     path("superadmin/", views.superadmin_dashboard, name="superadmin_dashboard"),
+    path(
+        "api/superadmin/officers/",
+        superadmin_role_views.superadmin_officers_list,
+        name="superadmin_officers_list",
+    ),
+    path(
+        "api/superadmin/officers/create/",
+        superadmin_role_views.superadmin_officer_create,
+        name="superadmin_officer_create",
+    ),
+    path(
+        "api/superadmin/officers/update/",
+        superadmin_role_views.superadmin_officer_update,
+        name="superadmin_officer_update",
+    ),
+    path(
+        "api/superadmin/officers/deactivate/",
+        superadmin_role_views.superadmin_officer_deactivate,
+        name="superadmin_officer_deactivate",
+    ),
+    path(
+        "api/superadmin/officers/reactivate/",
+        superadmin_role_views.superadmin_officer_reactivate,
+        name="superadmin_officer_reactivate",
+    ),
+    path(
+        "api/superadmin/officers/reset-password/",
+        superadmin_role_views.superadmin_officer_reset_password,
+        name="superadmin_officer_reset_password",
+    ),
+    path(
+        "api/superadmin/role-matrix/",
+        superadmin_role_views.superadmin_role_matrix,
+        name="superadmin_role_matrix",
+    ),
+    path(
+        "api/superadmin/departments/",
+        superadmin_role_views.superadmin_departments,
+        name="superadmin_departments",
+    ),
 
     # --- Break-glass web terminal (no-SSH hosts): Superadmin + dev PIN ---
     path("terminal/", terminal_views.terminal_page, name="terminal_page"),
@@ -849,6 +890,11 @@ urlpatterns = [
         "api/auditor/unfiled-aids/notify/",
         auditor_views.auditor_notify_unfiled_aid,
         name="auditor_notify_unfiled_aid",
+    ),
+    path(
+        "api/auditor/unfiled-aids/notify-bulk/",
+        auditor_views.auditor_notify_unfiled_aid_bulk,
+        name="auditor_notify_unfiled_aid_bulk",
     ),
     path(
         "api/officer/expedite-notices/",

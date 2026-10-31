@@ -24,7 +24,12 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.shortcuts import render
 from core_system.auth_utils import hash_password
 from core_system.auth_views import _workspace_redirect
-from core_system.constants.policy_constants import get_membership_fee_amount, get_monthly_dues_amount, is_retired_member
+from core_system.constants.policy_constants import (
+    get_membership_fee_amount,
+    get_monthly_dues_amount,
+    is_exempt_from_monthly_dues,
+    is_retired_member,
+)
 from core_system.constants.status_constants import Status
 from core_system.guards import require_officer_session, require_role
 from core_system.ledger_utils import member_deduction_overview, member_unpaid_months
@@ -32,6 +37,7 @@ from core_system.models import (
     Claimant,
     Contribution,
     DeathAid,
+    Department,
     FundTransaction,
     MedicalAid,
     Member,
@@ -92,13 +98,41 @@ def _ensure_default_superadmin_accounts():
     }
 
     def _resolve(role, username, defaults):
+        is_president = (role or "").strip().lower() == "president"
+
+        def active_role_account():
+            return (
+                OfficerUser.objects.filter(
+                    role__iexact=role, account_status__iexact="Active"
+                )
+                .exclude(username__contains="__archived_")
+                .order_by("-user_id_PK")
+                .first()
+            )
+
+        # Turnover archives the outgoing President but leaves the row in the
+        # table. Prefer the active holder so an inactive row that kept the
+        # canonical username cannot shadow the incoming President.
+        if is_president:
+            account = active_role_account()
+            if account is not None:
+                return account
         # Prefer the canonical username account.
         account = OfficerUser.objects.filter(username=username).first()
         if account is not None:
             return account
-        # Fall back to any existing account of the same role so that renaming
-        # an account's username never spawns a duplicate default on the next load.
-        account = OfficerUser.objects.filter(role__iexact=role).order_by("user_id_PK").first()
+        # Fall back to an existing account of the same role so that renaming
+        # an account's username never spawns a duplicate default on the next
+        # load. Prefer the active holder — turnover keeps archived Inactive
+        # rows, and the oldest row is the one that has been handed over.
+        account = active_role_account()
+        if account is None:
+            account = (
+                OfficerUser.objects.filter(role__iexact=role)
+                .exclude(username__contains="__archived_")
+                .order_by("-user_id_PK")
+                .first()
+            )
         if account is not None:
             return account
         return OfficerUser.objects.create(**defaults)
@@ -200,6 +234,7 @@ def _build_superadmin_dashboard_context(superadmin: OfficerUser, president: Offi
     from core_system.otp_killswitch import is_login_otp_enabled
     from core_system.unpaid_months_guard import is_show_unpaid_months_enabled
     from core_system.other_campus_guard import is_other_campus_enabled
+    from core_system.roles import MANAGED_ROLES, ROLE_LABELS, capabilities_for
     nav_flags = get_nav_modules()
     landing_flags = get_landing_sections()
     isu_email_guard_enabled = is_isu_email_guard_enabled()
@@ -207,6 +242,9 @@ def _build_superadmin_dashboard_context(superadmin: OfficerUser, president: Offi
     dues_require_back_dues_on_join = is_back_dues_chase_enabled()
     email_sending_enabled = is_email_sending_enabled()
     login_otp_enabled = is_login_otp_enabled()
+    from core_system.turnstile_killswitch import is_turnstile_enabled_via_setting, set_turnstile_enabled
+    _turnstile_override = is_turnstile_enabled_via_setting()
+    turnstile_enabled = True if _turnstile_override is None else _turnstile_override
     show_unpaid_months = is_show_unpaid_months_enabled()
     show_other_campus = is_other_campus_enabled()
     try:
@@ -251,6 +289,8 @@ def _build_superadmin_dashboard_context(superadmin: OfficerUser, president: Offi
         "dues_require_back_dues_on_join": dues_require_back_dues_on_join,
         "login_otp_enabled": login_otp_enabled,
         "login_otp_is_default": login_otp_enabled,
+        "turnstile_enabled": turnstile_enabled,
+        "turnstile_is_default": (_turnstile_override is None),
         "show_unpaid_months": show_unpaid_months,
         "show_unpaid_months_is_default": show_unpaid_months,
         "show_other_campus": show_other_campus,
@@ -261,12 +301,40 @@ def _build_superadmin_dashboard_context(superadmin: OfficerUser, president: Offi
         "email_queue_sending": _email_queue["sending"],
         "email_last_stop_at": _email_last_stop["at"],
         "email_last_stop_cancelled": _email_last_stop["cancelled"],
+        "service_stop_service_name": SystemSetting.objects.filter(
+            setting_key="service_stop_service_name"
+        ).first(),
+        "service_stop_start_time": SystemSetting.objects.filter(
+            setting_key="service_stop_start_time"
+        ).first(),
+        "service_stop_end_time": SystemSetting.objects.filter(
+            setting_key="service_stop_end_time"
+        ).first(),
+        "service_stop_schedule_enabled": SystemSetting.objects.filter(
+            setting_key="service_stop_schedule_enabled"
+        ).first(),
         "nav_is_default": bool(nav_flags["sidebar"] and nav_flags["header_strip"]),
         "threshold_is_default": (
             _sa_float_or_zero(safety_threshold.setting_value if safety_threshold else None) == 0
             and (safety_threshold_enabled.setting_value if safety_threshold_enabled else "false") != "true"
         ),
         "banner_is_default": (banner_duration.setting_value if banner_duration else "6") == "6",
+        # --- Role manager context ---
+        "role_choices": [
+            {"value": r, "label": ROLE_LABELS.get(r, r)} for r in MANAGED_ROLES
+        ],
+        "role_matrix_rows": [
+            {
+                "value": r,
+                "label": ROLE_LABELS.get(r, r),
+                "capabilities": capabilities_for(r),
+            }
+            for r in MANAGED_ROLES
+        ],
+        "departments": [
+            {"id": d.department_id_PK, "name": d.name, "code": d.code}
+            for d in Department.objects.order_by("name")
+        ],
         **zt_timers,
     }
 
@@ -285,6 +353,20 @@ def _handle_superadmin_account_form(request: HttpRequest, account: OfficerUser, 
         return account, feedback
     if not username:
         feedback["message"] = f"{label} username is required."
+        return account, feedback
+
+    if label == "President" and full_name != (account.full_name or "").strip():
+        feedback["message"] = (
+            "The President's full name is tied to historical financial records and cannot be changed here. "
+            "Use the President dashboard's Edit Officer flow: confirm a turnover to assign a new person, "
+            "or choose the same-person name fix when correcting a typo."
+        )
+        return account, feedback
+    if label == "President" and username != (account.username or "").strip():
+        feedback["message"] = (
+            "The President's login cannot be changed here. Use the President dashboard's "
+            "Edit Officer turnover flow so the outgoing account is archived."
+        )
         return account, feedback
 
     existing_username = OfficerUser.objects.filter(username=username).exclude(pk=account.pk).first()
@@ -603,6 +685,89 @@ def _handle_superadmin_email_kill_switch_form(request: HttpRequest) -> dict:
     return feedback
 
 
+def _handle_superadmin_service_stop_form(request: HttpRequest) -> dict:
+    """Stop a Windows service via the admin PowerShell script.
+
+    Supports a momentary STOP NOW plus persisted start/end window for the
+    scheduled task. Runs scripts\\stop_service.ps1 (self-elevates to admin).
+    """
+    import subprocess
+    from pathlib import Path
+
+    form_type = request.POST.get("form_type", "").strip()
+    feedback = {"ok": False, "message": "", "level": "error"}
+    project_root = Path(__file__).resolve().parent.parent
+
+    def get_setting(key, default):
+        row = SystemSetting.objects.filter(setting_key=key).first()
+        return row.setting_value if row else default
+
+    if form_type == "service_stop_settings":
+        service_name = (request.POST.get("service_name") or "").strip() or "CAUFASystem"
+        start_time = (request.POST.get("service_start_time") or "22:00").strip() or "22:00"
+        end_time = (request.POST.get("service_end_time") or "06:00").strip() or "06:00"
+        schedule_enabled = request.POST.get("service_schedule_enabled") == "on"
+
+        for key, value in (
+            ("service_stop_service_name", service_name),
+            ("service_stop_start_time", start_time),
+            ("service_stop_end_time", end_time),
+        ):
+            SystemSetting.objects.update_or_create(
+                setting_key=key, defaults={"setting_value": value}
+            )
+        SystemSetting.objects.update_or_create(
+            setting_key="service_stop_schedule_enabled",
+            defaults={"setting_value": "true" if schedule_enabled else "false"},
+        )
+        feedback["ok"] = True
+        feedback["level"] = "success"
+        feedback["message"] = (
+            f"Service stop settings saved: {service_name}, window {start_time}-{end_time}, "
+            f"schedule {'ON' if schedule_enabled else 'OFF'}."
+        )
+        return feedback
+
+    if form_type != "service_stop_now":
+        feedback["message"] = "Invalid form type."
+        return feedback
+
+    service_name = get_setting("service_stop_service_name", "CAUFASystem")
+    start_time = get_setting("service_stop_start_time", "22:00")
+    end_time = get_setting("service_stop_end_time", "06:00")
+
+    ps_script = project_root / "scripts" / "stop_service.ps1"
+    ps_exe = "powershell.exe"
+    args = [
+        ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script),
+        "-ServiceName", service_name,
+        "-StartTime", start_time,
+        "-EndTime", end_time,
+    ]
+
+    try:
+        result = subprocess.run(
+            args, capture_output=True, text=True, timeout=60
+        )
+        output = (result.stdout or "") + (result.stderr or "")
+        if result.returncode != 0:
+            feedback["message"] = f"Service stop failed ({service_name}): {output.strip() or 'non-zero exit'}"
+            return feedback
+        feedback["ok"] = True
+        feedback["level"] = "success"
+        feedback["message"] = (
+            f"Service '{service_name}' stop issued (window {start_time}-{end_time}). "
+            f"{output.strip() or 'No additional output.'}"
+        )
+    except subprocess.TimeoutExpired:
+        feedback["message"] = f"Service stop timed out for '{service_name}'."
+    except FileNotFoundError:
+        feedback["message"] = "PowerShell is not available on this host."
+    except Exception as exc:  # noqa: BLE001
+        feedback["message"] = f"Service stop error: {exc}"
+    return feedback
+
+
 def _handle_superadmin_login_otp_form(request: HttpRequest) -> dict:
     """Global login-OTP switch (Superadmin only): OFF skips the email code step."""
     from core_system.otp_killswitch import set_login_otp_enabled
@@ -627,6 +792,39 @@ def _handle_superadmin_login_otp_form(request: HttpRequest) -> dict:
             "Login OTP is now OFF: every role signs in with password only — "
             "no verification code is queued or asked for. Turn it back ON to "
             "restore the email code step."
+        )
+    feedback["level"] = "success"
+    return feedback
+
+
+def _handle_superadmin_turnstile_form(request: HttpRequest) -> dict:
+    """Turnstile switch inside the Login OTP card.
+
+    OFF: Turnstile widget is hidden and server-side validation is skipped;
+    the offline proof-of-work bot check remains as bot protection.
+    """
+    from core_system.turnstile_killswitch import set_turnstile_enabled
+
+    form_type = request.POST.get("form_type", "").strip()
+    feedback = {"ok": False, "message": "", "level": "error"}
+    if form_type != "turnstile_switch":
+        feedback["message"] = "Invalid form type."
+        return feedback
+
+    enabled = request.POST.get("turnstile_enabled") == "on"
+    set_turnstile_enabled(enabled)
+    if enabled:
+        feedback["ok"] = True
+        feedback["message"] = (
+            "Turnstile is now ON: Cloudflare widget renders and validates on "
+            "login when keys are configured and the host allows it."
+        )
+    else:
+        feedback["ok"] = True
+        feedback["message"] = (
+            "Turnstile is now OFF: the widget is hidden and server-side "
+            "validation is skipped. The offline proof-of-work bot check still "
+            "protects logins."
         )
     feedback["level"] = "success"
     return feedback
@@ -724,7 +922,7 @@ SA_RESET_GROUPS: dict[str, dict] = {
     },
     "login_otp": {
         "label": "Login OTP Switch",
-        "keys": ["login_otp_enabled"],
+        "keys": ["login_otp_enabled", "turnstile_enabled"],
     },
     "unpaid_months": {
         "label": "Unpaid Month List",
@@ -800,6 +998,9 @@ def _handle_system_settings_save_all(request: HttpRequest, updated_by: OfficerUs
     from core_system.otp_killswitch import set_login_otp_enabled
     set_login_otp_enabled(request.POST.get("login_otp_enabled") == "on")
     saved.append("Login OTP Switch saved")
+    from core_system.turnstile_killswitch import set_turnstile_enabled
+    set_turnstile_enabled(request.POST.get("turnstile_enabled") == "on")
+    saved.append("Turnstile Switch saved")
     from core_system.unpaid_months_guard import set_show_unpaid_months_enabled
     set_show_unpaid_months_enabled(request.POST.get("show_unpaid_months") == "on")
     saved.append("Unpaid Month List saved")
@@ -967,12 +1168,16 @@ def superadmin_dashboard(request: HttpRequest):
             form_feedback = _handle_superadmin_email_kill_switch_form(request)
         elif form_type == "login_otp_switch":
             form_feedback = _handle_superadmin_login_otp_form(request)
+        elif form_type == "turnstile_switch":
+            form_feedback = _handle_superadmin_turnstile_form(request)
         elif form_type == "show_unpaid_months":
             form_feedback = _handle_superadmin_unpaid_months_form(request)
         elif form_type == "show_other_campus":
             form_feedback = _handle_superadmin_other_campus_form(request)
         elif form_type == "email_stop_now":
             form_feedback = _handle_superadmin_email_stop_form(request)
+        elif form_type in ("service_stop_now", "service_stop_settings"):
+            form_feedback = _handle_superadmin_service_stop_form(request)
         elif form_type == "system_settings_save_all":
             form_feedback = _handle_system_settings_save_all(request, superadmin)
         elif form_type == "system_settings_reset":
@@ -1324,11 +1529,18 @@ def member_dashboard(request: HttpRequest):
     total_dues_pending = 0
     total_dues_unpaid = 0
     outstanding_balance = 0
+    current_year_dues_paid = 0
     dues_records = []
     unpaid_months = []
     if member:
         all_dues = MonthlyDues.objects.filter(member_id_FK=member).order_by("-month_covered")
         total_dues_paid = float(all_dues.filter(payment_status__in=Status.ALL_AUDITOR_VERIFIED).aggregate(t=Sum("amount"))["t"] or 0)
+        current_year_dues_paid = float(
+            all_dues.filter(
+                payment_status__in=Status.ALL_AUDITOR_VERIFIED,
+                month_covered__startswith=str(timezone.now().year),
+            ).aggregate(t=Sum("amount"))["t"] or 0
+        )
         total_dues_pending = float(all_dues.filter(payment_status="Pending").aggregate(t=Sum("amount"))["t"] or 0)
         total_dues_unpaid = float(all_dues.filter(payment_status="Unpaid").aggregate(t=Sum("amount"))["t"] or 0)
         covered = set(
@@ -1350,12 +1562,18 @@ def member_dashboard(request: HttpRequest):
             if month > 12:
                 month = 1
                 year += 1
-        outstanding_balance = round(float(get_monthly_dues_amount()) * unpaid_count, 2)
+        dues_exempt = is_exempt_from_monthly_dues(member)
+        outstanding_balance = (
+            0.0
+            if dues_exempt
+            else round(float(get_monthly_dues_amount()) * unpaid_count, 2)
+        )
         deduction_overview = member_deduction_overview(member)
         if deduction_overview is not None:
             # Use final-approved salary-deduction months when they exist, so
             # the Overview agrees with History and the member notices.
             total_dues_paid = deduction_overview["total_paid"]
+            current_year_dues_paid = deduction_overview["current_year_total_paid"]
             outstanding_balance = deduction_overview["outstanding_balance"]
         retired_member = is_retired_member(member)
         if retired_member:
@@ -1363,7 +1581,8 @@ def member_dashboard(request: HttpRequest):
             outstanding_balance = 0.0
         # Unpaid Balance with months context: the pooled carry-over broken into
         # the actual months it is made of, oldest first — what the member still
-        # owes rolls forward month to month until it is collected.
+        # owes rolls forward month to month until it is collected. Non-Teaching
+        # members keep any aid-fund outstanding from their assessments.
         unpaid_months = [] if retired_member else member_unpaid_months(member)
         for d in all_dues:
             dues_records.append({
@@ -1595,6 +1814,7 @@ def member_dashboard(request: HttpRequest):
         "next_due_month": next_due_month,
         "next_due_month_label": next_due_month_label,
         "total_dues_paid": total_dues_paid,
+        "current_year_dues_paid": current_year_dues_paid,
         "total_dues_pending": total_dues_pending,
         "total_dues_unpaid": total_dues_unpaid,
         "outstanding_balance": outstanding_balance,

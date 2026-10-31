@@ -44,10 +44,14 @@ def _failures_since(username: str, ip: str, window_seconds: int = WINDOW_SECONDS
             principal_qs = principal_qs.filter(username_used__iexact=(username or "").strip())
         if ip:
             principal_qs = principal_qs.filter(ip_address=ip)
-        principal_fails = principal_qs.exclude(result__in=("Success", "MFA_REQUIRED")).count()
+        # LOCKED_OUT rows are consequences of an active lockout, not new
+        # password failures. Counting them made the DB fallback extend the
+        # lockout every time the user retried, so it never expired.
+        non_failures = ("Success", "MFA_REQUIRED", "LOCKED_OUT")
+        principal_fails = principal_qs.exclude(result__in=non_failures).count()
         ip_fails = LoginAttemptLog.objects.filter(
             attempted_at__gte=cutoff, ip_address=ip
-        ).exclude(result__in=("Success", "MFA_REQUIRED")).count()
+        ).exclude(result__in=non_failures).count()
         return principal_fails, ip_fails
     except Exception:
         return 0, 0

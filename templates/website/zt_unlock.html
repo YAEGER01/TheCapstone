@@ -52,7 +52,7 @@
       transition: border-color 0.2s, box-shadow 0.2s;
     }
     input:focus { border-color: #2e7d32; box-shadow: 0 0 0 4px rgba(46, 125, 50, 0.15); }
-    input.otp { font-size: 24px; letter-spacing: 10px; font-weight: 700; }
+    input.otp { font-size: 18px; letter-spacing: 2px; font-weight: 700; }
     .error { color: #c62828; font-weight: 600; font-size: 13px; margin: 10px 0 0; min-height: 16px; }
     .actions { margin-top: 16px; }
     .btn-primary {
@@ -100,11 +100,11 @@
     </div>
 
     <div class="panel" id="zt-otp-panel" {% if not otp_required %}hidden{% endif %}>
-      <p class="hint">A 6-digit code is sent to your registered ISU email <strong>{{ masked_email }}</strong>. Enter the code to unlock this page.</p>
+      <p class="hint">A 6-digit code is sent to your registered ISU email <strong>{{ masked_email }}</strong>. Enter the code to unlock this page — an authenticator-app code or a saved backup code works too.</p>
       <form id="zt-otp-form" method="post" action="{% url 'zt_unlock' %}">
         {% csrf_token %}
-        <input class="otp" name="otp" id="zt-otp" inputmode="numeric" autocomplete="one-time-code"
-               maxlength="6" placeholder="••••••" />
+        <input class="otp" name="otp" id="zt-otp" type="text" inputmode="text" autocomplete="one-time-code"
+               maxlength="9" placeholder="000000 or ####-####" />
         <div class="error" id="zt-error-otp"></div>
         <div class="actions">
           <button type="submit" class="btn-primary" id="zt-otp-btn">Unlock</button>
@@ -227,7 +227,7 @@
       document.getElementById("zt-otp-form").addEventListener("submit", function (e) {
         e.preventDefault();
         var code = document.getElementById("zt-otp").value.trim();
-        if (!code) { setError("zt-error-otp", "Enter the 6-digit code from your email."); return; }
+        if (!code) { setError("zt-error-otp", "Enter the 6-digit code, authenticator code, or a saved backup code."); return; }
         submitUnlock(function () { return { otp: code }; }, "zt-error-otp", "zt-otp-btn");
       });
 

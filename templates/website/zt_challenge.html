@@ -30,10 +30,11 @@
     .reason { color: #e65100; font-weight: 600; font-size: 13.5px; margin: 0 0 10px; word-break: break-word; }
     .sent { color: #555; font-size: 13.5px; margin: 0 0 18px; }
     .otp {
-      width: 180px;
+      width: 280px;
+      max-width: 100%;
       padding: 10px 12px;
-      font-size: 22px;
-      letter-spacing: 8px;
+      font-size: 18px;
+      letter-spacing: 2px;
       text-align: center;
       border: 2px solid #1b5e20;
       border-radius: 8px;
@@ -60,11 +61,11 @@
     <div class="icon">🛡</div>
     <h1>Additional verification required</h1>
     <p class="reason">For your protection, we need to confirm it's really you.</p>
-    <p class="sent">We sent a 6-digit code to <strong>{{ masked_email }}</strong>. Enter it below to continue.</p>
+    <p class="sent">We sent a 6-digit code to <strong>{{ masked_email }}</strong>. Enter it below to continue — an authenticator-app code or a saved backup code works too.</p>
     <form id="zt-form" method="post" action="{% url 'zero_trust_verify' %}">
       {% csrf_token %}
-      <input class="otp" name="otp" id="zt-otp" inputmode="numeric" autocomplete="one-time-code"
-             maxlength="6" placeholder="••••••" autofocus />
+      <input class="otp" name="otp" id="zt-otp" type="text" inputmode="text" autocomplete="one-time-code"
+             maxlength="9" placeholder="000000 or ####-####" autofocus />
       <div class="error" id="zt-error"></div>
       <div class="actions">
         <button type="submit" class="btn-primary" id="zt-verify-btn">Verify</button>
@@ -127,7 +128,7 @@
       document.getElementById("zt-form").addEventListener("submit", async function (e) {
         e.preventDefault();
         var code = document.getElementById("zt-otp").value.trim();
-        if (!code) { setError("Enter the 6-digit code from your email."); return; }
+        if (!code) { setError("Enter the 6-digit code, authenticator code, or a saved backup code."); return; }
         var btn = document.getElementById("zt-verify-btn");
         btn.disabled = true;
         btn.textContent = "Verifying…";

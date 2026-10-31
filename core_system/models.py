@@ -132,14 +132,16 @@ class Member(models.Model):
     # a dashboard account. Values: "dashboard" | "no dashboard".
     dashboard_access = models.CharField(max_length=20, default="dashboard")
     # Payment-eligibility class (By-Laws): Teaching members pay the full
-    # monthly deduction (dues + aid funds); Retired members pay nothing and
-    # are excluded from monthly assessments entirely. Non-teaching staff are
-    # not part of this association (they are covered by NASA), so the
-    # classification was removed outright.
+    # monthly deduction (dues + aid funds); Non-Teaching members are excluded
+    # from monthly dues but still contribute to aid funds on the assessment;
+    # Retired members pay nothing and are excluded from monthly assessments
+    # entirely.
     CLASSIFICATION_TEACHING = "Teaching"
+    CLASSIFICATION_NON_TEACHING = "Non-Teaching"
     CLASSIFICATION_RETIRED = "Retired"
     MEMBER_CLASSIFICATION_CHOICES = [
         (CLASSIFICATION_TEACHING, "Teaching"),
+        (CLASSIFICATION_NON_TEACHING, "Non-Teaching"),
         (CLASSIFICATION_RETIRED, "Retired"),
     ]
     member_classification = models.CharField(
@@ -1834,6 +1836,10 @@ class OutgoingEmail(models.Model):
     class Meta:
         db_table = "outgoing_email"
         ordering = ["created_at"]
+        # The piggyback middleware runs `filter(status=pending).exists()` on
+        # nearly every request — without this the queue full-scans as it grows
+        # (brutal on shared MySQL). No behavior change, just an index.
+        indexes = [models.Index(fields=["status", "created_at"])]
 
 
 class Event(models.Model):
@@ -2466,11 +2472,12 @@ def assessment_document_upload_path(instance, filename):
 
 
 class MonthlyAssessmentDocument(models.Model):
-    """One scanned image attached to a monthly assessment.
+    """One file attached to a monthly assessment.
 
     The President attaches the signed ISUCauFA request letter and the source
-    deducted-amount sheet as images — several per kind, since a multi-page
-    scan is common. The Treasurer and Auditor view them read-only.
+    deducted-amount sheet — several per kind, since a multi-page scan is
+    common. Images and office documents (PDF/DOCX/XLSX/CSV) are accepted.
+    The Treasurer and Auditor view them read-only.
     """
 
     KIND_REQUEST_LETTER = "request_letter"
@@ -2494,7 +2501,7 @@ class MonthlyAssessmentDocument(models.Model):
         upload_to=assessment_document_upload_path,
         max_length=500,
         validators=[FileExtensionValidator(
-            allowed_extensions=["jpg", "jpeg", "png", "webp", "gif", "pdf"]
+            allowed_extensions=["jpg", "jpeg", "png", "webp", "gif", "pdf", "docx", "xlsx", "csv"]
         )],
     )
     # Raw sha256 of the stored bytes + metadata-insensitive image fingerprint
@@ -3138,3 +3145,26 @@ class FeedbackAnswer(models.Model):
         if self.question_id_FK.qtype == "mc":
             return ", ".join(str(v) for v in (self.value_list or []))
         return self.value_text or ""
+
+
+class UploadFingerprint(models.Model):
+    """Global registry of stored-file content hashes.
+
+    Used to reject exact-byte and visually identical (re-saved) duplicate
+    uploads globally, before any dues/proof record commits. content_sha256 is
+    unique so a concurrent double-store of the same bytes raises an
+    IntegrityError that validate_and_store converts into a 409 block.
+    """
+
+    fingerprint_id_PK = models.AutoField(primary_key=True)
+    content_sha256 = models.CharField(max_length=64, unique=True, db_index=True)
+    norm_sha256 = models.CharField(max_length=64, null=True, blank=True, db_index=True)
+    stored_path = models.CharField(max_length=500)
+    source = models.CharField(max_length=100, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "upload_fingerprints"
+
+    def __str__(self):
+        return f"{self.content_sha256[:12]} ({self.source or 'system'})"

@@ -77,10 +77,21 @@ class EmailQueueKickMiddleware:
             media_url = getattr(settings, "MEDIA_URL", "/media/")
             if path.startswith((static_url, media_url, "/__reload__/")):
                 return response
+            # cPanel fast-path: the steady state is "no pending mail". Without
+            # this guard EVERY page + EVERY 5-10s poll pays a MySQL round-trip
+            # just to learn the queue is empty (painful with CONN_MAX_AGE=0 on
+            # throttled shared MySQL). Cache the negative answer for 10s; the
+            # cron every-minute drain remains the correctness backstop, so a
+            # 10s delay in noticing new mail is harmless.
+            from django.core.cache import cache
+            if cache.get("caufa_email_no_pending"):
+                return response
             from core_system.models import OutgoingEmail
             from core_system.services.email_service import kick_email_worker
             if OutgoingEmail.objects.filter(status=OutgoingEmail.PENDING).exists():
                 kick_email_worker(batch_size=10)
+            else:
+                cache.set("caufa_email_no_pending", True, 10)
         except Exception:
             logger.exception("EmailQueueKickMiddleware piggyback failed")
         return response
@@ -602,15 +613,15 @@ class SecurityHeadersMiddleware:
     def __call__(self, request):
         response = self.get_response(request)
         try:
-            policy = getattr(settings, "CSP_POLICY", "") or self._default_policy()
+            policy = getattr(settings, "CSP_POLICY", "") or self._default_policy(request)
             response["Content-Security-Policy"] = policy
         except Exception:
             pass
         return response
 
     @staticmethod
-    def _default_policy() -> str:
-        return (
+    def _default_policy(request=None) -> str:
+        policy = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com "
             "https://cdn.tailwindcss.com https://cdn.jsdelivr.net "
@@ -623,8 +634,18 @@ class SecurityHeadersMiddleware:
             "connect-src 'self' https: wss:; "
             "frame-src https://challenges.cloudflare.com https://maps.google.com https://www.google.com; "
             "object-src 'none'; base-uri 'self'; form-action 'self'; "
-            "frame-ancestors 'self'; upgrade-insecure-requests"
+            "frame-ancestors 'self'"
         )
+        # Only upgrade subresources when this response is (or will be) served
+        # over HTTPS. On a plain-HTTP LAN address (e.g. http://192.168.1.5:8000)
+        # the browser would rewrite /static/* to https://<ip>:8000, fail the
+        # TLS handshake, and render the page unstyled. localhost was exempt
+        # only because browsers treat it as a trustworthy origin.
+        if request is not None and (
+            request.is_secure() or getattr(settings, "SECURE_SSL_REDIRECT", False)
+        ):
+            policy += "; upgrade-insecure-requests"
+        return policy
 
 
 class FetchMetadataGuardMiddleware:

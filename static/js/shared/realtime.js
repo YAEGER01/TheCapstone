@@ -26,7 +26,12 @@
 (function () {
   "use strict";
 
-  var DEFAULT_POLL_MS = 5000;
+  // cPanel shared has no ASGI/WS, so this fallback IS the realtime path
+  // there. 5s x several widgets x several tabs DDoS'd shared MySQL
+  // (each poll = full Django + ZeroTrust DB hits + fresh MySQL connect
+  // with CONN_MAX_AGE=0). 10s keeps the feel, halves the load. Override
+  // per-deploy with window.CAUFA_POLL_MS (e.g. 15000 on tiny hosts).
+  var DEFAULT_POLL_MS = (typeof window !== "undefined" && window.CAUFA_POLL_MS) || 10000;
   var RECONNECT_MIN_MS = 2000;
   var RECONNECT_MAX_MS = 30000;
   var HEARTBEAT_MS = 25000;

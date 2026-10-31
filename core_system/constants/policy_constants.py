@@ -139,6 +139,25 @@ def is_retired_member(member) -> bool:
     return status.casefold() == "retired" or classification.casefold() == "retired"
 
 
+def is_non_teaching_member(member) -> bool:
+    """True when the member is classified as Non-Teaching.
+
+    Non-Teaching members are excluded from monthly-due collection but still
+    contribute to aid funds that ride on the monthly assessment.
+    """
+    classification = (getattr(member, "member_classification", None) or "").strip()
+    return classification.casefold() == "non-teaching"
+
+
+def is_exempt_from_monthly_dues(member) -> bool:
+    """True when the member has no monthly-due obligation.
+
+    Retired members owe neither dues nor aid; Non-Teaching members owe no
+    monthly dues but remain part of the aid-fund assessment.
+    """
+    return is_retired_member(member) or is_non_teaching_member(member)
+
+
 def is_exempt_from_dues_and_aid(member) -> bool:
     return is_retired_member(member)
 

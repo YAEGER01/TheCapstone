@@ -138,6 +138,48 @@
     box.classList.toggle("is-visible", !!message);
   }
 
+  function resetSubmitButton(submitEl) {
+    busy = false;
+    const formHost = document.getElementById("dd-form");
+    const submit =
+      (formHost && formHost.querySelector("[data-role='dd-submit']")) ||
+      document.querySelector("#dd-form [data-role='dd-submit']") ||
+      submitEl;
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = "Deposit Batch";
+    }
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      let settled = false;
+      const timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        reject(new Error("The deposit was saved, but the dashboard refresh timed out."));
+      }, timeoutMs);
+      promise.then(function (value) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      }, function (error) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+
+  function fetchWithTimeout(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+    const requestOptions = Object.assign({}, options, { signal: controller.signal });
+    return fetch(url, requestOptions).finally(function () { clearTimeout(timer); });
+  }
+
   function bindFormCard(host) {
     const zone = host.querySelector("[data-role='dep-zone']");
     const input = host.querySelector("[data-role='dep-proof']");
@@ -348,16 +390,19 @@
 
     // PIN-gated endpoint — prompt BEFORE locking the button so a cancel
     // leaves the form untouched instead of failing with "Action PIN is required".
-    const actionPin = await ddPromptActionPin(
-      "Enter your 4-digit action PIN to deposit " + (c.month_label || "this batch") + "."
-    );
+    let actionPin;
+    try {
+      actionPin = await ddPromptActionPin(
+        "Enter your 4-digit action PIN to deposit " + (c.month_label || "this batch") + "."
+      );
+    } catch (e) {
+      resetSubmitButton(submit);
+      setFormError(e.message || "Could not open the PIN prompt.");
+      return;
+    }
     if (!actionPin) return;
 
     busy = true;
-    if (submit) {
-      submit.disabled = true;
-      submit.textContent = "Depositing…";
-    }
     try {
       const fd = new FormData();
       fd.append("assessment_id", String(c.assessment_id));
@@ -365,14 +410,17 @@
       fd.append("deposited_amount", amountVal.toFixed(2));
       fd.append("proof", file);
       fd.append("action_pin", actionPin);
-      const res = await fetch(DEPOSIT_URL, {
+      const res = await fetchWithTimeout(DEPOSIT_URL, {
         method: "POST",
         credentials: "same-origin",
         headers: { "X-CSRFToken": getCSRFToken(), "X-Action-PIN": actionPin },
         body: fd,
-      });
+      }, 30000);
       const d = await res.json().catch(function () { return {}; });
       if (!res.ok || !d.ok) {
+        // Unlock immediately on server rejection. Duplicate-fingerprint
+        // responses are expected validation failures, not in-flight work.
+        resetSubmitButton(submit);
         if (d.code === "PIN_NOT_SET" && window.CaufaPin && window.CaufaPin.openSetup) {
           try { window.CaufaPin.openSetup("setup"); } catch (e2) {}
         }
@@ -383,14 +431,27 @@
       selectedId = null;
       autoSelectNext = true;
       toast(d.message || (c.month_label + " deposited."));
-      await load();
+      try {
+        await withTimeout(load(), 15000);
+      } catch (refreshError) {
+        toast(refreshError.message || "Deposit saved, but the dashboard refresh timed out.", true);
+      }
       refreshSiblings();
     } catch (e) {
-      setFormError(e.message || "Deposit failed.");
-      toast(e.message || "Deposit failed.", true);
-      if (e.status === 409) await loadPending();
+      resetSubmitButton(submit);
+      const duplicate = /duplicate|already exists|identical content/i.test(String(e && e.message || ""));
+      const message = duplicate
+        ? "This deposit slip was already uploaded. Choose a different file."
+        : (e && e.name === "AbortError"
+          ? "The deposit request timed out. Please try again."
+          : (e.message || "Deposit failed."));
+      setFormError(message);
+      toast(message, true);
+      if (e.status === 409 || duplicate) {
+        loadPending().catch(function () {});
+      }
     } finally {
-      busy = false;
+      resetSubmitButton(submit);
     }
   }
 

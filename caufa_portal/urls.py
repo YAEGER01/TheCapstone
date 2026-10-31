@@ -6,14 +6,15 @@ from django.urls import include, path
 from django.contrib.auth import views as auth_views
 from core_system.auth_views import change_password, forgot_password, officer_login, reset_password
 
+from django.views.generic import RedirectView
+
 from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 
 from core_system.public_views import (
-    homepage, homepage_copy, about_page, officers_page, activities_page,
+    about_page, officers_page, activities_page,
     gallery_page, resources_page, announcements_page, news_page, news_detail,
     announcement_detail,
 )
-from django.views.generic import RedirectView
 
 def sw_js(request):
     # Read bytes + HttpResponse (not FileResponse(open(...))) so the ASGI
@@ -31,14 +32,33 @@ def sw_js(request):
     response["Cache-Control"] = "no-cache"
     return response
 
+
+def health_check(request):
+    from django.http import JsonResponse
+    return JsonResponse({"ok": True, "status": "healthy"})
+
+
+def openai_models_compat(request):
+    """Quietly handle model-discovery probes from LAN AI tooling.
+
+    CAUFA is not an inference server, so it intentionally advertises no
+    models. Returning the standard empty OpenAI-compatible list prevents a
+    misconfigured local client from turning harmless probes into 404 noise.
+    """
+    from django.http import JsonResponse
+    return JsonResponse({"object": "list", "data": []})
+
 urlpatterns = [
     path("favicon.ico", RedirectView.as_view(url="/static/img/isu_caufa_official.png", permanent=True)),
     path("sw.js", sw_js),
+    path("health", health_check, name="health_check"),
+    path("v1/models", openai_models_compat, name="openai_models_compat"),
+    path("v1/models/", openai_models_compat),
     path("admin/", admin.site.urls),
-    # 1. Main Landing: copy of the landing page (`homepage_copy` /
-    # `website/index_copy.html`) is the public site entry point. The original
-    # `homepage` / `website/index.html` is kept untouched as a backup.
-    path("", homepage_copy, name="home"),
+    # Login is the public entry point. The landing/homepage is intentionally
+    # not routed: opening the site root sends visitors straight to the login
+    # portal (the homepage views/templates are kept only as a code backup).
+    path("", RedirectView.as_view(pattern_name="login", permanent=False), name="home"),
     # Page routes
     path("about/", about_page, name="about_page"),
     path("officers/", officers_page, name="officers_page"),

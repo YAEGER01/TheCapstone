@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR / ".env", override=True)
 
 
 def env_value(key, default=None, *, cast=str):
@@ -172,8 +172,20 @@ INSTALLED_APPS = [
 if DEBUG:
     INSTALLED_APPS += ["django_browser_reload"]
 
+try:  # cPanel shared has no nginx static mapping — serve compressed
+    # static straight from Passenger via WhiteNoise (pure-python, no root).
+    import whitenoise  # noqa: F401
+    _HAS_WHITENOISE = True
+except ImportError:
+    _HAS_WHITENOISE = False
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    *(
+        ["whitenoise.middleware.WhiteNoiseMiddleware"]
+        if _HAS_WHITENOISE
+        else []
+    ),
     # Reject forged cross-site POSTs before any view (backstop for the
     # @csrf_exempt dashboards) + stamp CSP on every response.
     "core_system.middleware.FetchMetadataGuardMiddleware",
@@ -259,6 +271,28 @@ TEMPLATES = [
         },
     },
 ]
+
+# Prod template caching: without this every request re-parses the 10-24k-line
+# dashboards from disk — brutal on shared cPanel CPU. Cached loader keeps
+# DEBUG=True fast-iteration locally, compiled-once in prod (DEBUG=False).
+# All dashboard content is still per-request (context), only the parse is cached.
+if not DEBUG:
+    _tpl = TEMPLATES[0]
+    _tpl["APP_DIRS"] = False
+    _tpl["OPTIONS"]["loaders"] = [
+        (
+            "django.template.loaders.cached.Loader",
+            [
+                "django.template.loaders.filesystem.Loader",
+                "django.template.loaders.app_directories.Loader",
+            ],
+        )
+    ]
+
+# DB-backed sessions cost 1 read + periodic write per request. cached_db
+# serves the read from locmem/Redis and only hits MySQL on miss — same
+# semantics (revoke still works), fewer round-trips on throttled shared MySQL.
+SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
 
 WSGI_APPLICATION = "caufa_portal.wsgi.application"
 ASGI_APPLICATION = "caufa_portal.asgi.application"
@@ -393,6 +427,23 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 # maps /static/ to this dir OR lets Django serve it. Same value both ways.
 STATIC_ROOT = env_value("STATIC_ROOT", str(BASE_DIR / "staticfiles"))
 
+# WhiteNoise: gzip + hashed filenames + 1-year immutable caching for the
+# 11MB vendored bundle (FA 1.4MB, tailwind-play, chart.js...). Without this
+# Passenger serves every .js uncompressed with no far-future headers.
+# STORAGES is the Django 4.2+ API (STATICFILES_STORAGE is legacy).
+if _HAS_WHITENOISE:
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        },
+    }
+    WHITENOISE_USE_FINDERS = True
+    WHITENOISE_MAX_AGE = 31536000
+    # Don't 500 the whole deploy if a single vendored file has a bad
+    # source-map reference — serve it unhashed instead.
+    WHITENOISE_MANIFEST_STRICT = False
+
 # In-process background scheduler (APScheduler) lives in the web process on
 # local dev. On cPanel/Passenger it must stay OFF: Passenger culls idle
 # processes and spawns multiples, so jobs duplicate or never fire. Use cPanel
@@ -499,6 +550,13 @@ TURNSTILE_SECRET_KEY = env_value("TURNSTILE_SECRET_KEY", "")
 # Captcha is enforced on localhost too (siteverify is a ~1-2s call).
 # Public domains always enforce Turnstile regardless of this flag.
 TURNSTILE_REQUIRE_ON_LOCALHOST = env_value("TURNSTILE_REQUIRE_ON_LOCALHOST", "true", cast=bool)
+# Private LAN IPs (e.g. http://192.168.1.5:8000) are bypassed by default because
+# Cloudflare cannot validate a bare private hostname; the login page falls back
+# to the built-in offline proof-of-work. Set True to test the Turnstile widget
+# over LAN too (the offline check remains available if Cloudflare rejects it).
+TURNSTILE_REQUIRE_ON_PRIVATE_NETWORK = env_value(
+    "TURNSTILE_REQUIRE_ON_PRIVATE_NETWORK", "False", cast=bool
+)
 
 if _IS_PROD and (not TURNSTILE_SITE_KEY or not TURNSTILE_SECRET_KEY):
     raise _ImproperlyConfigured(

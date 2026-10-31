@@ -17,7 +17,6 @@ Write-Host ""
 try {
   $procs = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue
   if ($procs) {
-    s
     Write-Host "[*] Freeing port $Port..." -ForegroundColor Yellow
     $procs.OwningProcess | Sort-Object -Unique | ForEach-Object {
       Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue

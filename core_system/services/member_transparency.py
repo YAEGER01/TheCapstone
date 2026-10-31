@@ -22,10 +22,14 @@ from __future__ import annotations
 from datetime import date, datetime, time as dtime, timedelta
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from core_system.constants.policy_constants import is_retired_member
+from core_system.constants.policy_constants import (
+    is_non_teaching_member,
+    is_retired_member,
+)
 from core_system.constants.status_constants import Status
 from core_system.services.dues_status import dues_frontier_month
 from core_system.models import (
@@ -853,8 +857,9 @@ def contributions(member: Member) -> dict:
 def dues_matrix(member: Member, months: int = 24) -> dict:
     """Month x status grid for the member's monthly dues, oldest first.
 
-    Exempted and retired members are marked as such rather than being shown a
-    wall of unpaid months they will never be charged for.
+    Exempted, retired, and Non-Teaching members are marked as such rather
+    than being shown a wall of unpaid dues months they will never be charged
+    for.
     """
     months = _int_param({"months": months}, "months", 24, 6, 60)
 
@@ -892,6 +897,7 @@ def dues_matrix(member: Member, months: int = 24) -> dict:
     exempt_months.discard(None)
 
     retired = is_retired_member(member)
+    non_teaching = is_non_teaching_member(member)
     joined_period = member.date_joined.strftime("%Y-%m") if member.date_joined else None
 
     grid = []
@@ -905,7 +911,17 @@ def dues_matrix(member: Member, months: int = 24) -> dict:
         status = "Not Due"
         detail = ""
 
-        if assessment is not None:
+        if non_teaching:
+            # This grid is monthly dues only. Non-Teaching members are not
+            # part of dues collection, but keep any explicit historical dues
+            # row visible instead of rewriting history.
+            if dues is not None:
+                amount = _f(dues.amount)
+                status = dues.payment_status or "Unpaid"
+            else:
+                status = "Non-Teaching"
+                detail = "Monthly dues not applicable"
+        elif assessment is not None:
             amount = _f(assessment.actual_deduction)
             outstanding = _f(assessment.outstanding_balance)
             if outstanding > 0:
@@ -940,7 +956,7 @@ def dues_matrix(member: Member, months: int = 24) -> dict:
             "detail": detail,
         })
 
-    if retired:
+    if retired or non_teaching:
         totals["pending"] = 0.0
         totals["unpaid"] = 0.0
         totals["outstanding"] = 0.0
@@ -952,6 +968,7 @@ def dues_matrix(member: Member, months: int = 24) -> dict:
         "grid": grid,
         "totals": {k: round(v, 2) for k, v in totals.items()},
         "is_retired": retired,
+        "is_non_teaching": non_teaching,
     }
 
 
@@ -1469,6 +1486,13 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
     - aid groups additionally resolve recipient names + post totals;
     - aid payouts resolve the claim recipient + released amount.
     """
+    max_groups = max(1, min(int(max_groups or 5), 200))
+    offset = max(0, int(offset or 0))
+    cache_key = f"member-fund-movements:v2:{max_groups}:{offset}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     from core_system.models import (
         AidSetAside,
         AidTrackingPost,
@@ -1480,19 +1504,29 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
     )
 
     rows = list(
-        FundTransaction.objects.order_by("-recorded_at", "-transaction_id_PK")[:scan_rows]
+        FundTransaction.objects.order_by("-recorded_at", "-transaction_id_PK")
+        .values(
+            "transaction_id_PK",
+            "source_type",
+            "source_id",
+            "direction",
+            "amount",
+            "recorded_at",
+            "reference_number",
+            "description",
+        )[:scan_rows]
     )
 
     # Group preserving newest-first order.
     groups: dict[tuple, dict] = {}
     order: list[tuple] = []
     for t in rows:
-        ref = (t.reference_number or "").strip()
-        key = (t.source_type, ref) if ref else (t.source_type, f"#txn:{t.transaction_id_PK}")
+        ref = (t.get("reference_number") or "").strip()
+        key = (t.get("source_type"), ref) if ref else (t.get("source_type"), f"#txn:{t.get('transaction_id_PK')}")
         g = groups.get(key)
         if g is None:
-            g = {"rows": [], "source_type": t.source_type, "reference": ref,
-                 "direction": t.direction}
+            g = {"rows": [], "source_type": t.get("source_type"), "reference": ref,
+                 "direction": t.get("direction")}
             groups[key] = g
             order.append(key)
         g["rows"].append(t)
@@ -1503,13 +1537,13 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
         g = groups[key]
         grows = g["rows"]
         stype = g["source_type"]
-        direction = grows[0].direction
-        total = round(sum(_f(r.amount) for r in grows), 2)
+        direction = grows[0].get("direction")
+        total = round(sum(_f(r.get("amount")) for r in grows), 2)
         count = len(grows)
-        distinct_amounts = {round(_f(r.amount), 2) for r in grows}
+        distinct_amounts = {round(_f(r.get("amount")), 2) for r in grows}
         per_member = next(iter(distinct_amounts)) if len(distinct_amounts) == 1 else None
-        latest = max((r.recorded_at for r in grows if r.recorded_at), default=None)
-        earliest = min((r.recorded_at for r in grows if r.recorded_at), default=None)
+        latest = max((r.get("recorded_at") for r in grows if r.get("recorded_at")), default=None)
+        earliest = min((r.get("recorded_at") for r in grows if r.get("recorded_at")), default=None)
 
         year = month = None
         month_label = ""
@@ -1519,7 +1553,7 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
 
         # --- Which monthly due was this collected under? ---
         if stype in _DUES_SOURCE_TYPES + _AID_SETASIDE_SOURCE_TYPES:
-            ma_ids = {r.source_id for r in grows if r.source_id}
+            ma_ids = {r.get("source_id") for r in grows if r.get("source_id")}
             months = list(
                 MemberAssessment.objects.filter(member_assessment_id_PK__in=ma_ids)
                 .exclude(assessment_id_FK__isnull=True)
@@ -1536,7 +1570,7 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
         if stype in _AID_SETASIDE_SOURCE_TYPES:
             setasides = list(
                 AidSetAside.objects.filter(
-                    fund_transaction_id_FK__in=[r.transaction_id_PK for r in grows]
+                    fund_transaction_id_FK__in=[r.get("transaction_id_PK") for r in grows]
                 ).select_related("assessment_item_id_FK", "aid_tracking_post_id_FK")
             )
             names: list[str] = []
@@ -1586,7 +1620,7 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
         elif count > 1:
             title = f"{base_title} — batch of {count}"
         else:
-            title = (grows[0].description or base_title).strip() or base_title
+            title = (grows[0].get("description") or base_title).strip() or base_title
 
         if stype in _DUES_SOURCE_TYPES + _AID_SETASIDE_SOURCE_TYPES:
             kind = "dues" if stype in _DUES_SOURCE_TYPES else "aid"
@@ -1597,15 +1631,15 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
 
         preview = [
             {
-                "date": r.recorded_at.strftime("%b %d, %Y") if r.recorded_at else "",
-                "description": (r.description or "").strip(),
-                "amount": round(_f(r.amount), 2),
+                "date": r.get("recorded_at").strftime("%b %d, %Y") if r.get("recorded_at") else "",
+                "description": (r.get("description") or "").strip(),
+                "amount": round(_f(r.get("amount")), 2),
             }
             for r in grows[:8]
         ]
 
         movements.append({
-            "key": f"{stype}|{g['reference'] or grows[0].transaction_id_PK}",
+            "key": f"{stype}|{g['reference'] or grows[0].get('transaction_id_PK')}",
             "kind": kind,
             "direction": direction,
             "source_type": stype,
@@ -1630,7 +1664,12 @@ def fund_movements(max_groups: int = 5, scan_rows: int = 1500, offset: int = 0) 
             "preview": preview,
         })
 
-    return {"ok": True, "movements": movements, "total": total_groups}
+    result = {"ok": True, "movements": movements, "total": total_groups}
+    # Fund postings are append-oriented, so a short TTL removes repeated
+    # multi-query aggregation during dashboard refreshes without making the
+    # member view noticeably stale after a new transaction is recorded.
+    cache.set(cache_key, result, 15)
+    return result
 
 
 def _post_recipient_label(post) -> str:
@@ -1657,26 +1696,30 @@ def _post_recipient_label(post) -> str:
 
 
 def _payout_detail(t) -> dict | None:
-    """Recipient + released amount for an aid outflow row (member-safe)."""
+    """Recipient + released amount for an aid outflow row (member-safe).
+    ``t`` is a FundTransaction values() dict.
+    """
     from core_system.models import AidTrackingPost, DeathAid, MedicalAid
 
     label = ""
     expected = None
-    if t.source_type == "aid_post_payment" and t.source_id:
-        post = AidTrackingPost.objects.filter(post_id_PK=t.source_id).first()
+    source_type = t.get("source_type")
+    source_id = t.get("source_id")
+    if source_type == "aid_post_payment" and source_id:
+        post = AidTrackingPost.objects.filter(post_id_PK=source_id).first()
         if post is not None:
             label = _post_recipient_label(post)
             expected = _f(post.total_expected)
-    elif t.source_type == "medical_aid" and t.source_id:
+    elif source_type == "medical_aid" and source_id:
         med = MedicalAid.objects.filter(
-            medical_aid_id_PK=t.source_id
+            medical_aid_id_PK=source_id
         ).select_related("member_id_FK").first()
-        if med is not None:
-            label = (med.member_id_FK.full_name or "").strip() if med.member_id_FK else ""
+        if med is not None and med.member_id_FK:
+            label = (med.member_id_FK.full_name or "").strip()
             expected = _f(med.validated_aid_amount or med.requested_amount or 0)
-    elif t.source_type == "death_aid" and t.source_id:
+    elif source_type == "death_aid" and source_id:
         death = DeathAid.objects.filter(
-            death_aid_id_PK=t.source_id
+            death_aid_id_PK=source_id
         ).select_related("member_id_FK").first()
         if death is not None:
             label = ((death.deceased_name or "").strip()
@@ -1686,8 +1729,8 @@ def _payout_detail(t) -> dict | None:
         return None
     return {
         "recipient": short_aid_name(label) if label else "—",
-        "released": round(_f(t.amount), 2),
+        "released": round(_f(t.get("amount")), 2),
         "expected": round(expected, 2) if expected else None,
-        "date": t.recorded_at.strftime("%b %d, %Y") if t.recorded_at else "",
-        "reference": (t.reference_number or "").strip(),
+        "date": t.get("recorded_at").strftime("%b %d, %Y") if t.get("recorded_at") else "",
+        "reference": (t.get("reference_number") or "").strip(),
     }

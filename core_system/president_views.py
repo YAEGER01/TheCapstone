@@ -113,6 +113,7 @@ from core_system.shared_view_utils import (
     _broadcast_to_group,
     resolve_officer_from_session,
 )
+from core_system.secure_upload import SecureUploadError, validate_and_store
 from core_system.dues_backfill_guard import should_flag_backfill
 from core_system.services.notifications import notify_member
 from core_system.services.compliance import (
@@ -2212,7 +2213,11 @@ def president_kpi_counts(request: HttpRequest):
 
     today = timezone.localdate()
     month_key = f"{today.year}-{today.month:02d}"
-    active_members = Member.objects.exclude(membership_status__iexact="retired")
+    active_members = (
+        Member.objects.exclude(membership_status__iexact="retired")
+        .exclude(member_classification=Member.CLASSIFICATION_RETIRED)
+        .exclude(member_classification=Member.CLASSIFICATION_NON_TEACHING)
+    )
     paid_member_ids = set(MonthlyDues.objects.filter(
         month_covered=month_key,
         payment_status__in=list(Status.ALL_AUDITOR_VERIFIED),
@@ -2400,7 +2405,11 @@ def president_overview(request: HttpRequest):
     from core_system.services.dues_status import dues_status_for_month
     shared_status = dues_status_for_month(month_key)
 
-    active_members = Member.objects.exclude(membership_status__iexact="retired")
+    active_members = (
+        Member.objects.exclude(membership_status__iexact="retired")
+        .exclude(member_classification=Member.CLASSIFICATION_RETIRED)
+        .exclude(member_classification=Member.CLASSIFICATION_NON_TEACHING)
+    )
 
     dues_rows = list(
         MonthlyDues.objects.filter(month_covered=month_key).select_related("member_id_FK")
@@ -3836,16 +3845,29 @@ def _reset_officer_security_for_turnover(officer: OfficerUser) -> List[str]:
 
     When an account is handed to a new officer (username / full name / term
     replaced), the old holder must not keep any way back in:
+      - login password cleared (reactivating the old row still needs a reset)
       - action PIN reset (hash cleared, lockout counters reset)
-      - authenticator app unlinked (if one was set)
+      - authenticator app + email OTP MFA unlinked
       - backup codes expired/invalidated (unused codes burned)
       - live sessions revoked on all devices (different-device logins die)
+      - push subscriptions removed so the old holder stops receiving notices
       - backup-code issue marker cleared so the new holder starts fresh
 
     Returns human-readable labels of what was actually reset.
     """
     reset: List[str] = []
     now = timezone.now()
+
+    if getattr(officer, "password_hash", None):
+        reset.append("login password")
+    officer.password_hash = ""
+    officer.must_change_password = True
+
+    if getattr(officer, "mfa_enabled", False) or getattr(officer, "mfa_secret", None):
+        reset.append("email OTP MFA")
+    officer.mfa_enabled = False
+    officer.mfa_secret = None
+    officer.last_mfa_email_sent_at = None
 
     if getattr(officer, "action_pin_hash", None):
         reset.append("action PIN")
@@ -3880,7 +3902,64 @@ def _reset_officer_security_for_turnover(officer: OfficerUser) -> List[str]:
     except Exception:
         logger.exception("Could not revoke sessions on officer turnover (id=%s)", officer.pk)
 
+    try:
+        from core_system.models import PushSubscription
+
+        removed_pushes = PushSubscription.objects.filter(officer_id_FK=officer).delete()[0]
+        if removed_pushes:
+            reset.append(f"{removed_pushes} push subscription(s)")
+    except Exception:
+        logger.exception("Could not remove push subscriptions on officer turnover (id=%s)", officer.pk)
+
     return reset
+
+
+def _archived_officer_username(officer: OfficerUser) -> str:
+    """Free the outgoing officer's username without losing the audit trail.
+
+    Historical records point at the officer row (by PK), not at the username,
+    so renaming the archived row is safe and lets the incoming holder reuse
+    the role's login name.
+    """
+    base = (officer.username or f"officer-{officer.pk}")[:100]
+    stamp = int(timezone.now().timestamp())
+    candidate = f"{base}__archived_{officer.pk}_{stamp}"
+    counter = 1
+    while OfficerUser.objects.filter(username=candidate).exists():
+        counter += 1
+        candidate = f"{base}__archived_{officer.pk}_{stamp}_{counter}"
+    return candidate
+
+
+def _archived_officer_email(officer: OfficerUser) -> str:
+    """Move the outgoing officer's email aside so it can be reused safely.
+
+    Email is not unique at the DB level, but login and password reset look it
+    up with ``.get()``, so leaving the same address on both the archived row
+    and the new row would make those flows ambiguous.
+    """
+    original = (officer.email or "").strip()
+    if not original:
+        return ""
+    local, sep, domain = original.partition("@")
+    if not sep:
+        local, domain = original, "archived.invalid"
+    stamp = int(timezone.now().timestamp())
+    suffix = f".archived-{officer.pk}-{stamp}"
+
+    def _build(extra: str = "") -> str:
+        max_local = 255 - len(domain) - len(suffix) - len(extra) - 1
+        return f"{local[:max(1, max_local)]}{suffix}{extra}@{domain}"
+
+    candidate = _build()
+    if len(candidate) > 255:
+        domain = "archived.invalid"
+        candidate = _build()
+    counter = 1
+    while OfficerUser.objects.filter(email__iexact=candidate).exists():
+        counter += 1
+        candidate = _build(f"-{counter}")
+    return candidate
 
 
 def _notify_peer_officers_officer_account_action(
@@ -3944,7 +4023,7 @@ def _notify_peer_officers_officer_account_action(
         if password_changed:
             bits.append("Password: reset (value hidden)")
         if security_reset:
-            bits.append("Security reset for new holder: " + ", ".join(security_reset))
+            bits.append("Previous holder's credentials cleared: " + ", ".join(security_reset))
         if bits:
             message += " Changed: " + "; ".join(bits) + "."
     for peer in peers:
@@ -3955,6 +4034,9 @@ def _notify_peer_officers_officer_account_action(
                 message=message,
                 category="security",
                 url="/president/#officers",
+                # The branded officer_account_action email is queued below;
+                # avoid a duplicate plain notification email.
+                send_email=False,
             )
         except Exception:
             pass
@@ -4214,68 +4296,12 @@ def president_officers_update(request: HttpRequest, officer_id: int):
             {"ok": False, "error": "Password can only be set when the officer is replaced (new username, name, or term)."},
             status=400,
         )
-
-    officer.full_name = full_name
-    officer.username = username
-    officer.role = role
-    officer.email = email
-    officer.account_status = account_status
-    officer.term_start = term_start
-    officer.term_end = term_end
-    officer.department_id_FK = department
-    if password:
+    if turnover:
         strength_errors = validate_new_password(password)
         if strength_errors:
             return JsonResponse({"ok": False, "error": " ".join(strength_errors)}, status=400)
-        officer.password_hash = hash_password(password)
-        officer.must_change_password = True
-
-    # On turnover the previous holder's personal credentials must not
-    # survive: reset action PIN, unlink authenticator, burn backup codes,
-    # and revoke live sessions on every device.
-    security_reset: List[str] = []
-    if turnover:
-        security_reset = _reset_officer_security_for_turnover(officer)
-
-    update_fields = [
-        "full_name",
-        "username",
-        "role",
-        "email",
-        "account_status",
-        "term_start",
-        "term_end",
-        "department_id_FK",
-        "updated_at",
-        "action_pin_hash",
-        "action_pin_set_at",
-        "action_pin_fail_count",
-        "action_pin_locked_until",
-        "action_pin_lock_minutes",
-        "authenticator_enabled",
-        "authenticator_secret",
-        "authenticator_enrolled_at",
-        "backup_codes_issued_at",
-    ]
-    if password:
-        update_fields.append("password_hash")
-        update_fields.append("must_change_password")
-    officer.save(update_fields=update_fields)
 
     president = _resolve_president(request)
-    _record_audit_trail(
-        table="officer_user",
-        record_id=officer.user_id_PK,
-        action="UPDATED",
-        actor=president,
-        new=_officer_to_json(officer),
-        ip=request.META.get("REMOTE_ADDR"),
-        notes=(
-            f"Updated officer account for {officer.full_name}"
-            + (f" (turnover: reset {', '.join(security_reset)})" if turnover and security_reset else "")
-            + (" (turnover: no personal credentials to reset)" if turnover and not security_reset else "")
-        ),
-    )
 
     def _iso(d):
         try:
@@ -4283,7 +4309,7 @@ def president_officers_update(request: HttpRequest, officer_id: int):
         except Exception:
             return str(d or "—") or "—"
 
-    new_dept_name = getattr(department, "name", "") if department else ""
+    new_dept_name = getattr(department, "name", "") or ""
     changes: List[Dict[str, str]] = [
         {"label": "Role", "old": old_role, "new": role},
         {"label": "Full name", "old": old_full_name, "new": full_name},
@@ -4316,29 +4342,147 @@ def president_officers_update(request: HttpRequest, officer_id: int):
     status_changed = account_status != old_status
     dept_changed = (new_dept_name or "") != (old_dept_name or "")
     role_changed = role != old_role
-    if turnover or username_changed or term_changed or role_changed or email_changed or status_changed or dept_changed:
+
+    if turnover:
+        # Never rewrite the person on a row that already owns history.
+        # Archive the outgoing row, then create a separate account for the
+        # incoming holder. Historical FKs keep pointing at the old row.
+        security_reset = _reset_officer_security_for_turnover(officer)
+
+        archived_username = ""
+        if username == old_username:
+            archived_username = _archived_officer_username(officer)
+            officer.username = archived_username
+
+        archived_email = ""
+        if email and old_email and email.strip().lower() == old_email.strip().lower():
+            archived_email = _archived_officer_email(officer)
+            officer.email = archived_email
+
+        officer.account_status = "Inactive"
+        officer.save()
+
+        replacement = OfficerUser.objects.create(
+            full_name=full_name,
+            username=username,
+            password_hash=hash_password(password),
+            role=role,
+            email=email,
+            department_id_FK=department,
+            account_status=account_status,
+            term_start=term_start,
+            term_end=term_end,
+            must_change_password=True,
+        )
+
+        # Same person continuing (new term, typo fix, username change): keep
+        # their linked member profile. A genuinely different person must not
+        # inherit it.
+        same_person = (not suspicious_name) and (turnover_confirmed is not True)
+        if same_person:
+            Member.objects.filter(officer_user_id_FK=officer).update(
+                officer_user_id_FK=replacement
+            )
+
+        _record_audit_trail(
+            table="officer_user",
+            record_id=officer.user_id_PK,
+            action="UPDATED",
+            actor=president,
+            old={
+                "full_name": old_full_name,
+                "username": old_username,
+                "email": old_email or "",
+                "role": old_role,
+                "account_status": old_status,
+                "term_start": old_term_start.isoformat() if old_term_start else "",
+                "term_end": old_term_end.isoformat() if old_term_end else "",
+                "department": old_dept_name or "",
+            },
+            new=_officer_to_json(officer),
+            ip=request.META.get("REMOTE_ADDR"),
+            notes=(
+                f"Turnover: archived previous holder {old_full_name}; account set Inactive. "
+                f"Replaced by officer account #{replacement.user_id_PK} ({full_name}). "
+                + (f"Credentials revoked: {', '.join(security_reset)}. " if security_reset else "No personal credentials were set. ")
+                + (f"Username archived as {archived_username}. " if archived_username else "")
+                + (f"Email archived as {archived_email}. " if archived_email else "")
+            ),
+        )
+        _record_audit_trail(
+            table="officer_user",
+            record_id=replacement.user_id_PK,
+            action="CREATED",
+            actor=president,
+            new=_officer_to_json(replacement),
+            ip=request.META.get("REMOTE_ADDR"),
+            notes=(
+                f"Turnover: new account for {full_name} replacing {old_full_name} "
+                f"(account #{officer.user_id_PK}, archived Inactive)."
+            ),
+        )
+
+        _notify_peer_officers_officer_account_action(
+            president=president,
+            target_officer=replacement,
+            action_label="replaced",
+            changes=filtered,
+            password_changed=True,
+            security_reset=security_reset,
+        )
+        members_notified = 0
+        if mid_term_turnover:
+            members_notified = _notify_members_midterm_turnover(
+                president=president,
+                target_officer=replacement,
+                old_full_name=old_full_name,
+            )
+
+        return JsonResponse({
+            "ok": True,
+            "officer": _officer_to_json(replacement),
+            "replaced_officer_id": officer.user_id_PK,
+            "security_reset": security_reset,
+            "mid_term_turnover": bool(mid_term_turnover),
+            "members_notified": members_notified,
+        })
+
+    officer.full_name = full_name
+    officer.username = username
+    officer.role = role
+    officer.email = email
+    officer.account_status = account_status
+    officer.term_start = term_start
+    officer.term_end = term_end
+    officer.department_id_FK = department
+    officer.save()
+
+    _record_audit_trail(
+        table="officer_user",
+        record_id=officer.user_id_PK,
+        action="UPDATED",
+        actor=president,
+        new=_officer_to_json(officer),
+        ip=request.META.get("REMOTE_ADDR"),
+        notes=f"Updated officer account for {officer.full_name}",
+    )
+
+    if username_changed or term_changed or role_changed or email_changed or status_changed or dept_changed:
         _notify_peer_officers_officer_account_action(
             president=president,
             target_officer=officer,
             action_label="updated",
             changes=filtered,
-            password_changed=bool(password),
-            security_reset=security_reset,
-        )
-    members_notified = 0
-    if mid_term_turnover:
-        members_notified = _notify_members_midterm_turnover(
-            president=president,
-            target_officer=officer,
-            old_full_name=old_full_name,
+            password_changed=False,
+            security_reset=[],
         )
 
     return JsonResponse({
         "ok": True,
         "officer": _officer_to_json(officer),
-        "security_reset": security_reset,
-        "mid_term_turnover": bool(mid_term_turnover),
-        "members_notified": members_notified,
+        "security_reset": [],
+        "mid_term_turnover": False,
+        "members_notified": 0,
     })
 
 
@@ -6870,13 +7014,10 @@ def president_document_upload(request: HttpRequest):
                 'error': 'No file uploaded'
             }, status=400)
         
-        upload_dir = os.path.join(settings.MEDIA_ROOT, 'documents')
-        os.makedirs(upload_dir, exist_ok=True)
-        
-        file_path = os.path.join(upload_dir, file.name)
-        with open(file_path, 'wb+') as destination:
-            for chunk in file.chunks():
-                destination.write(chunk)
+        try:
+            saved = validate_and_store(file, subdir="documents")
+        except SecureUploadError as exc:
+            return JsonResponse({'ok': False, 'error': exc.message}, status=exc.status)
         
         document = Document.objects.create(
             title=title,
@@ -6885,10 +7026,10 @@ def president_document_upload(request: HttpRequest):
             category=category or document_type,
             keywords=keywords,
             tags=tags,
-            file_path=file_path,
-            file_name=file.name,
-            file_size=file.size,
-            file_type=(file.content_type or 'application/octet-stream')[:50],
+            file_path=saved["stored_name"],
+            file_name=saved["original_name"],
+            file_size=saved["size"],
+            file_type=saved["mime"][:50],
             is_public_visible=is_public_visible,
             uploaded_by_user_id_FK=officer
         )
@@ -6955,10 +7096,10 @@ def president_document_replace(request: HttpRequest):
             category=old_doc.category,
             keywords=old_doc.keywords,
             tags=old_doc.tags,
-            file_path=file_path,
-            file_name=file.name,
-            file_size=file.size,
-            file_type=(file.content_type or 'application/octet-stream')[:50],
+            file_path=saved["stored_name"],
+            file_name=saved["original_name"],
+            file_size=saved["size"],
+            file_type=saved["mime"][:50],
             version=new_version,
             uploaded_by_user_id_FK=officer,
         )

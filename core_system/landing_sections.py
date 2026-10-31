@@ -35,7 +35,21 @@ def _flag(key: str) -> bool:
 
 def get_landing_sections() -> dict:
     """key -> visible bool."""
-    return {key: _flag(key) for key, _label, _desc in SECTION_META}
+    # 10 SystemSetting queries per page without this (context processor on
+    # every render) — cache 60s for shared cPanel MySQL.
+    try:
+        from django.core.cache import cache
+        hit = cache.get("caufa_landing_sections")
+        if isinstance(hit, dict):
+            return hit
+    except Exception:
+        cache = None
+    flags = {key: _flag(key) for key, _label, _desc in SECTION_META}
+    try:
+        cache.set("caufa_landing_sections", flags, 60)
+    except Exception:
+        pass
+    return flags
 
 
 def set_landing_sections(flags: dict) -> None:
@@ -48,12 +62,24 @@ def set_landing_sections(flags: dict) -> None:
             setting_key=_SETTING_PREFIX + key,
             defaults={"setting_value": "true" if flags.get(key) else "false"},
         )
+    try:
+        from django.core.cache import cache
+        cache.delete("caufa_landing_sections")
+        cache.delete("caufa_nav_modules")  # nav processor embeds landing ctx
+    except Exception:
+        pass
 
 
 def reset_landing_sections() -> None:
     SystemSetting.objects.filter(
         setting_key__in=[_SETTING_PREFIX + key for key, _l, _d in SECTION_META]
     ).delete()
+    try:
+        from django.core.cache import cache
+        cache.delete("caufa_landing_sections")
+        cache.delete("caufa_nav_modules")
+    except Exception:
+        pass
 
 
 def landing_setting_keys() -> list:

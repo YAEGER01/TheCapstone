@@ -6,6 +6,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core_system.auth_utils import create_access_session, hash_password
+from core_system.officer_pin import setup_action_pin
 from core_system.models import (
     AidTrackingPost,
     FundTransaction,
@@ -32,7 +33,7 @@ class PartialDepositTests(TestCase):
     the Auditor once cumulative deposits reach the recorded total."""
 
     def _officer(self, role="Treasurer", username="dep_treasurer"):
-        return OfficerUser.objects.create(
+        officer = OfficerUser.objects.create(
             full_name="Treasurer User",
             username=username,
             password_hash=hash_password(PASSWORD),
@@ -41,6 +42,8 @@ class PartialDepositTests(TestCase):
             mfa_enabled=False,
             email=f"{username}@isu.edu.ph",
         )
+        setup_action_pin(officer=officer, pin="5793")
+        return officer
 
     def _login(self, officer):
         session, token = create_access_session(
@@ -85,7 +88,12 @@ class PartialDepositTests(TestCase):
                 "assessment_id": str(assessment.assessment_id_PK),
                 "deposit_reference": ref,
                 "deposited_amount": str(amount),
-                "proof": SimpleUploadedFile("slip.pdf", b"%PDF-1.4 slip", content_type="application/pdf"),
+                "action_pin": "5793",
+                "proof": SimpleUploadedFile(
+                    f"slip-{ref}-{amount}.pdf",
+                    f"%PDF-1.4 slip {ref} {amount}".encode(),
+                    content_type="application/pdf",
+                ),
             },
             HTTP_X_REQUESTED_WITH="XMLHttpRequest",
         )

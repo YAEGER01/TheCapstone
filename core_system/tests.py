@@ -16,6 +16,7 @@ from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
 from core_system import president_views, secretary_views
+from core_system.secure_upload import SecureUploadError, validate_and_store
 
 from core_system.auth_utils import create_access_session, hash_pin, verify_officer_password
 from core_system.officer_pin import setup_action_pin
@@ -46,6 +47,7 @@ from core_system.models import (
     SupportingProof,
     TransactionArchive,
     TransactionVerification,
+    UploadFingerprint,
 )
 
 
@@ -64,24 +66,28 @@ def _create_zt_verified_session(officer, ip_address="127.0.0.1", device_info="te
     return session, token
 
 
-def deposit_monthly_batch(client, assessment_id, reference="ORS-DEP-001"):
+def deposit_monthly_batch(client, assessment_id, reference="ORS-DEP-001", action_pin=None):
     """Record the bank deposit for a month that is in pending_deposit.
 
     Must be called while the active session is the Treasurer, right after a
     successful record and before any Auditor / President login.
     """
-    response = client.post(
-        "/api/treasurer/deductions/deposit/",
-        data={
-            "assessment_id": str(assessment_id),
-            "deposit_reference": reference,
-            "proof": SimpleUploadedFile(
-                "deposit_slip.pdf",
-                b"%PDF-1.4\nfake deposit slip for tests",
-                content_type="application/pdf",
-            ),
-        },
-    )
+    data = {
+        "assessment_id": str(assessment_id),
+        "deposit_reference": reference,
+        "proof": SimpleUploadedFile(
+            "deposit_slip.pdf",
+            (
+                "%PDF-1.4\n"
+                f"% fake deposit slip for assessment {assessment_id}\n"
+                "fake deposit slip for tests"
+            ).encode(),
+            content_type="application/pdf",
+        ),
+    }
+    if action_pin:
+        data["action_pin"] = action_pin
+    response = client.post("/api/treasurer/deductions/deposit/", data=data)
     assert response.status_code == 200, response.content
     return response
 
@@ -171,14 +177,19 @@ class PublicRegistrationValidationTests(TestCase):
 
     def test_homepage_renders_with_missing_database_tables(self):
         from core_system.models import Announcement, Event, HeroSlide, NewsArticle
+        from core_system.public_views import homepage_copy
 
         with patch.object(Announcement.objects, "filter", side_effect=ProgrammingError("missing table")), \
              patch.object(Event.objects, "filter", side_effect=ProgrammingError("missing table")), \
              patch.object(NewsArticle.objects, "filter", side_effect=ProgrammingError("missing table")), \
              patch.object(HeroSlide.objects, "filter", side_effect=ProgrammingError("missing table")):
-            response = self.client.get("/")
+            response = homepage_copy(RequestFactory().get("/"))
 
         self.assertEqual(response.status_code, 200)
+
+    def test_site_root_redirects_to_login(self):
+        response = self.client.get("/")
+        self.assertRedirects(response, "/login/", fetch_redirect_response=False)
 
 
 class MembershipFeeUploadTests(TreasurerApiClientMixin, TestCase):
@@ -3515,14 +3526,17 @@ class AssessmentDocumentUploadTests(TestCase):
         test_session.save()
         return officer
 
-    def _create_assessment(self):
+    def _create_assessment(self, draft=False):
         self._login("President", "setup")
+        payload = {
+            "month": "2026-09",
+            "items": [{"purpose": "monthly_due", "amount": 200, "priority_order": 1}],
+        }
+        if draft:
+            payload["draft"] = True
         response = self.client.post(
             "/api/president/monthly-assessment/save/",
-            json.dumps({
-                "month": "2026-09",
-                "items": [{"purpose": "monthly_due", "amount": 200, "priority_order": 1}],
-            }),
+            json.dumps(payload),
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200, response.content)
@@ -3629,8 +3643,8 @@ class AssessmentDocumentUploadTests(TestCase):
 
     def test_president_can_delete_single_image(self):
         """Uploading appends; the President can remove one image without
-        touching the rest of the set."""
-        assessment_id = self._create_assessment()
+        touching the rest of the set while the month is still a draft."""
+        assessment_id = self._create_assessment(draft=True)
         self._login("President", "delete")
         page1 = SimpleUploadedFile("sheet_p1.png", _real_test_image_bytes("PNG", "red", (64, 48)), content_type="image/png")
         page2 = SimpleUploadedFile("sheet_p2.png", _real_test_image_bytes("PNG", "yellow", (64, 48)), content_type="image/png")
@@ -3665,22 +3679,31 @@ class AssessmentDocumentUploadTests(TestCase):
         response = self.client.get(f"/api/officers/monthly-assessment/documents/{target_id}/file/")
         self.assertEqual(response.status_code, 404)
 
-    def test_upload_rejects_disallowed_files_and_unknown_assessment(self):
+    def test_upload_rejects_executables_and_accepts_office_files_and_unknown_assessment(self):
         assessment_id = self._create_assessment()
         self._login("President", "reject")
 
-        # Non-image files (exe, pdf, xlsx) are all rejected — images only.
+        # Executables stay blocked.
+        bad = SimpleUploadedFile("payload.exe", b"MZ binary", content_type="application/octet-stream")
+        response = self.client.post(
+            f"/api/president/monthly-assessment/{assessment_id}/upload-documents/",
+            {"request_letter": bad},
+        )
+        self.assertEqual(response.status_code, 400, "payload.exe")
+
+        # PDF, DOCX, XLSX and CSV are valid source documents.
         for name, blob, mime in (
-            ("payload.exe", b"MZ binary", "application/octet-stream"),
-            ("letter.pdf", b"%PDF-1.4", "application/pdf"),
-            ("sheet.xlsx", b"fake-xlsx", "application/vnd.ms-excel"),
+            ("letter.pdf", b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n", "application/pdf"),
+            ("sheet.xlsx", b"PK\x03\x04xlsx-dummy", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            ("sheet.docx", b"PK\x03\x04docx-dummy", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            ("sheet.csv", b"name,amount\nJuan,100\n", "text/csv"),
         ):
-            bad = SimpleUploadedFile(name, blob, content_type=mime)
+            good = SimpleUploadedFile(name, blob, content_type=mime)
             response = self.client.post(
                 f"/api/president/monthly-assessment/{assessment_id}/upload-documents/",
-                {"request_letter": bad},
+                {"request_letter": good},
             )
-            self.assertEqual(response.status_code, 400, name)
+            self.assertEqual(response.status_code, 200, (name, response.content[:300]))
 
         ok_file = SimpleUploadedFile("letter.png", _real_test_image_bytes("PNG", "red"), content_type="image/png")
         response = self.client.post(
@@ -4161,3 +4184,218 @@ class MonthlyAssessmentDepositTests(TestCase):
         self.assertTrue(
             MonthlyAssessmentDocument.objects.filter(pk=slip.document_id_PK).exists()
         )
+
+
+class UploadFingerprintPhase1Tests(TestCase):
+    """Phase 1 acceptance: exact + visually identical duplicate blocking,
+    cross-table legacy-hash detection, and idempotent backfill."""
+
+    def _make_officer(self, suffix="x"):
+        return OfficerUser.objects.create(
+            full_name=f"FP Officer {suffix}",
+            username=f"fp_officer_{suffix}_{timezone.now().timestamp()}",
+            password_hash="unused",
+            role="Treasurer",
+            account_status="Active",
+        )
+
+    def _png(self, name, color, size=(64, 48)):
+        return SimpleUploadedFile(
+            name, _real_test_image_bytes("PNG", color, size), content_type="image/png"
+        )
+
+    def test_exact_duplicate_blocked_409(self):
+        validate_and_store(self._png("a.png", "red"), subdir="phase1_tests")
+        with self.assertRaises(SecureUploadError) as ctx:
+            validate_and_store(self._png("b.png", "red"), subdir="phase1_tests")
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_visually_identical_resaved_blocked_409(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        raw1 = _real_test_image_bytes("PNG", "teal", (64, 48))
+        img = Image.open(BytesIO(raw1)).convert("RGB")
+        buf = BytesIO()
+        img.save(buf, format="PNG", compress_level=9)
+        raw2 = buf.getvalue()
+        self.assertNotEqual(raw1, raw2)
+        validate_and_store(
+            SimpleUploadedFile("a.png", raw1, content_type="image/png"),
+            subdir="phase1_tests",
+        )
+        with self.assertRaises(SecureUploadError) as ctx:
+            validate_and_store(
+                SimpleUploadedFile("b.png", raw2, content_type="image/png"),
+                subdir="phase1_tests",
+            )
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_different_image_accepted(self):
+        validate_and_store(self._png("a.png", "red"), subdir="phase1_tests")
+        saved = validate_and_store(self._png("b.png", "blue"), subdir="phase1_tests")
+        self.assertIsNotNone(saved)
+
+    def test_cross_table_legacy_hash_blocked_409(self):
+        officer = self._make_officer("archive")
+        raw = _real_test_image_bytes("PNG", "red", (64, 48))
+        digest = hashlib.sha256(raw).hexdigest()
+        FinancialDocumentArchive.objects.create(
+            related_module="TEST",
+            related_record_id=1,
+            document_type="proof_receipt",
+            file_path=f"phase1_tests/{digest}.png",
+            file_name="archive.png",
+            file_type="image/png",
+            file_hash=digest,
+            verification_status="Recorded",
+            uploaded_by_user_id_FK=officer,
+        )
+        with self.assertRaises(SecureUploadError) as ctx:
+            validate_and_store(self._png("dup.png", "red"), subdir="phase1_tests")
+        self.assertEqual(ctx.exception.status, 409)
+
+    def test_backfill_command_idempotent(self):
+        from django.core.management import call_command
+
+        call_command("backfill_upload_fingerprints", verbosity=0)
+        total1 = UploadFingerprint.objects.count()
+        call_command("backfill_upload_fingerprints", verbosity=0)
+        total2 = UploadFingerprint.objects.count()
+        self.assertEqual(total1, total2)
+
+
+class DuesComplianceNotifyPhase2Tests(TestCase):
+    """Phase 2: notify_outstanding_members skips paid members, notifies
+    unpaid/partial members, rejects invalid assessment_id with 400, and has no
+    server-side page cap on the member selection."""
+
+    def _make_member(self, idx, email_suffix):
+        return Member.objects.create(
+            full_name=f"DC Notify Member {idx}",
+            employee_id=f"EMP-DCN-{idx:03d}",
+            department="Finance",
+            position="Staff",
+            membership_status="Permanent",
+            employment_status="Active",
+            member_type="Member",
+            email=f"dcn_member_{idx}_{email_suffix}@test.local",
+            date_joined=timezone.now().date(),
+        )
+
+    def _login(self, role, suffix):
+        officer = OfficerUser.objects.create(
+            full_name=f"{role} DCN Test {suffix}",
+            username=f"{role.lower()}_dcn_{suffix}_{timezone.now().timestamp()}",
+            password_hash="unused",
+            role=role,
+            account_status="Active",
+        )
+        session, token = _create_zt_verified_session(officer)
+        test_session = self.client.session
+        test_session["access_token"] = token
+        test_session["officer_id"] = officer.user_id_PK
+        test_session["role"] = officer.role
+        test_session.save()
+        return officer
+
+    def _president_save_assessment(self):
+        self._login("President", "setup")
+        response = self.client.post(
+            "/api/president/monthly-assessment/save/",
+            json.dumps({
+                "month": "2026-09",
+                "items": [
+                    {"purpose": "monthly_due", "amount": 200, "priority_order": 1},
+                    {"purpose": "medical_aid_fund", "amount": 100, "priority_order": 2,
+                     "recipient": "Josephine C. Cristobal"},
+                ],
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["assessment"]["assessment_id"]
+
+    def _treasurer_record(self, assessment_id, records):
+        officer = self._login("Treasurer", "record")
+        from core_system.officer_pin import setup_action_pin
+        setup_action_pin(officer=officer, pin="2468")
+        response = self.client.post(
+            "/api/treasurer/deductions/record/",
+            json.dumps({"assessment_id": assessment_id, "members": records, "action_pin": "2468"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def _notify(self, assessment_id, member_ids, notify_type="reminder"):
+        self._login("Auditor", "notify")
+        return self.client.post(
+            "/api/auditor/deductions/notify/",
+            json.dumps({
+                "assessment_id": assessment_id,
+                "member_ids": member_ids,
+                "notify_type": notify_type,
+            }),
+            content_type="application/json",
+        )
+
+    def setUp(self):
+        # 12 members (> the 10-row page) so selection spans pages.
+        self.members = [self._make_member(i, "base") for i in range(1, 13)]
+        # Base five: m1 paid(300/300), m2 partial(100/300), m3 paid(300/300),
+        # m4 unpaid(0/300), m5 partial(150/300). Extra seven: all unpaid(0/300).
+        self.assessment_id = self._president_save_assessment()
+        self._treasurer_record(self.assessment_id, [
+            {"member_id": self.members[0].member_id_PK, "actual_deduction": 300},
+            {"member_id": self.members[1].member_id_PK, "actual_deduction": 100},
+            {"member_id": self.members[2].member_id_PK, "actual_deduction": 300},
+            {"member_id": self.members[3].member_id_PK, "actual_deduction": 0},
+            {"member_id": self.members[4].member_id_PK, "actual_deduction": 150},
+        ] + [
+            {"member_id": m.member_id_PK, "actual_deduction": 0} for m in self.members[5:]
+        ])
+
+    def test_missing_invalid_assessment_id_400(self):
+        self._login("Auditor", "badid")
+        # Missing assessment_id.
+        response = self.client.post(
+            "/api/auditor/deductions/notify/",
+            json.dumps({"member_ids": [self.members[0].member_id_PK]}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        # Non-numeric assessment_id.
+        response = self.client.post(
+            "/api/auditor/deductions/notify/",
+            json.dumps({"assessment_id": "not-a-number", "member_ids": [1]}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        # Nonexistent assessment_id.
+        response = self.client.post(
+            "/api/auditor/deductions/notify/",
+            json.dumps({"assessment_id": 999999, "member_ids": [1]}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+
+    def test_notify_skips_paid_notifies_unpaid_and_partial_beyond_first_page(self):
+        all_ids = [m.member_id_PK for m in self.members]
+        response = self._notify(self.assessment_id, all_ids)
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        # m2 partial, m4 unpaid, m5 partial + 7 extra unpaid = 10 sent;
+        # m1 and m3 paid = 2 skipped.
+        self.assertEqual(payload["sent"], 10, payload)
+        self.assertEqual(payload["skipped"], 2, payload)
+        self.assertEqual(len(payload["results"]), 10, payload)
+        notified = {r["member_id"] for r in payload["results"]}
+        self.assertIn(self.members[1].member_id_PK, notified)
+        self.assertIn(self.members[3].member_id_PK, notified)
+        self.assertIn(self.members[4].member_id_PK, notified)
+        self.assertNotIn(self.members[0].member_id_PK, notified)
+        self.assertNotIn(self.members[2].member_id_PK, notified)
+
+

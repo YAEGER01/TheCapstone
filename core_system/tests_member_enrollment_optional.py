@@ -175,6 +175,56 @@ class MemberEnrollmentOptionalFieldsTests(TestCase):
         member = Member.objects.get(email="csv.nocontact@isu.edu.ph")
         self.assertTrue(member.contact_number in (None, ""))
 
+    def test_batch_add_accepts_non_teaching_classification(self):
+        self._login_treasurer()
+
+        response = self.client.post(
+            reverse("treasurer_member_batch_add"),
+            data=json.dumps({
+                "member_kind": "old",
+                "entries": [
+                    {
+                        "first_name": "Non",
+                        "last_name": "Teaching",
+                        "username": "nonteachingbatch",
+                        "email": "non.teaching.batch@isu.edu.ph",
+                        "prof_dept": "CCSICT",
+                        "prof_pos": "Instructor",
+                        "classification": "Non-Teaching",
+                    },
+                ],
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content[:500])
+        self.assertTrue(response.json()["results"][0]["ok"], response.json())
+        member = Member.objects.get(email="non.teaching.batch@isu.edu.ph")
+        self.assertEqual(member.member_classification, "Non-Teaching")
+
+    def test_batch_upload_csv_accepts_non_teaching_classification(self):
+        self._login_treasurer()
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        csv_content = (
+            "first_name,last_name,username,email,department,position,classification\n"
+            "Csv,NonTeaching,csvnonteaching,csv.nonteaching@isu.edu.ph,CCSICT,Instructor,Non-Teaching\n"
+        )
+        response = self.client.post(
+            reverse("treasurer_member_batch_upload"),
+            data={
+                "member_kind": "old",
+                "file": SimpleUploadedFile("members.csv", csv_content.encode("utf-8"), content_type="text/csv"),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.content[:500])
+        payload = response.json()
+        self.assertTrue(payload["ok"], payload)
+        self.assertTrue(payload["results"][0]["ok"], payload["results"][0])
+        member = Member.objects.get(email="csv.nonteaching@isu.edu.ph")
+        self.assertEqual(member.member_classification, "Non-Teaching")
+
     def test_create_member_new_requires_academic_rank(self):
         self._login_treasurer()
 

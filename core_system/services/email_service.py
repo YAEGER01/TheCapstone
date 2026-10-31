@@ -234,6 +234,7 @@ def send_html_email(
     html_template: str,
     context: dict | None = None,
     from_email: str | None = None,
+    attachments: list[dict] | None = None,
 ) -> bool:
     if not recipient_list:
         return False
@@ -258,6 +259,7 @@ def send_html_email(
         html_template,
         context,
         from_email=from_email,
+        attachments=attachments,
     )
 
     global SMTP_AUTH_FAILED, SMTP_DELIVERY_AMBIGUOUS
@@ -289,7 +291,8 @@ def send_html_email(
                     if delay:
                         time.sleep(delay)
                     msg = _build_html_email_message(
-                        subject, recipient_list, html_template, context, from_email=from_email
+                        subject, recipient_list, html_template, context,
+                        from_email=from_email, attachments=attachments,
                     )
                     continue
                 SMTP_DELIVERY_AMBIGUOUS = True
@@ -303,7 +306,8 @@ def send_html_email(
                 if delay:
                     time.sleep(delay)
                 msg = _build_html_email_message(
-                    subject, recipient_list, html_template, context, from_email=from_email
+                    subject, recipient_list, html_template, context,
+                    from_email=from_email, attachments=attachments,
                 )
                 continue
             break
@@ -354,6 +358,7 @@ def send_html_email_async(
     context: dict | None = None,
     *,
     defer_worker: bool = False,
+    attachments: list[dict] | None = None,
 ) -> bool:
     """Queue an email for background delivery so HTTP requests return instantly.
 
@@ -384,7 +389,7 @@ def send_html_email_async(
     try:
         queue_and_process_email(
             subject, recipient_list, html_template, _json_safe(context or {}),
-            defer_worker=defer_worker,
+            defer_worker=defer_worker, attachments=_json_safe(attachments or []),
         )
         logger.info("Email queued for background delivery to %s: %s", ", ".join(recipient_list), subject)
         return True
@@ -393,7 +398,9 @@ def send_html_email_async(
         return False
 
 
-def _build_html_email_message(subject, recipient_list, html_template, context, from_email=None):
+def _build_html_email_message(
+    subject, recipient_list, html_template, context, from_email=None, attachments=None,
+):
     """Build a branded EmailMultiAlternatives message (no send)."""
     html_content = render_to_string(html_template, context or {})
 
@@ -423,6 +430,26 @@ This email was sent by ISUCauFA, Inc..
             msg.attach(image)
         except Exception:
             pass
+
+    for item in attachments or []:
+        try:
+            rel_path = str(item.get("path") or "").strip()
+            if not rel_path:
+                continue
+            path = Path(rel_path)
+            if not path.is_absolute():
+                path = Path(settings.MEDIA_ROOT) / path
+            with open(path, "rb") as f:
+                payload = f.read()
+            msg.attach(
+                item.get("name") or path.name,
+                payload,
+                item.get("mime") or "application/octet-stream",
+            )
+        except Exception:
+            logger.exception(
+                "Could not attach %s to email %r", item.get("path"), subject,
+            )
 
     return msg
 
@@ -898,7 +925,7 @@ def send_member_deduction_email(member, deduction_amount: float, deduction_type:
 # ---------------------------------------------------------------------------
 
 
-def queue_email(subject, recipient_list, html_template, context=None):
+def queue_email(subject, recipient_list, html_template, context=None, attachments=None):
     from core_system.models import OutgoingEmail
 
     try:
@@ -913,12 +940,21 @@ def queue_email(subject, recipient_list, html_template, context=None):
         pass
 
     _supersede_pending_otp_emails(subject, recipient_list)
-    return OutgoingEmail.objects.create(
+    stored_context = dict(context or {})
+    if attachments:
+        stored_context["_attachments"] = _json_safe(attachments)
+    row = OutgoingEmail.objects.create(
         recipient_list=recipient_list,
         subject=subject,
         html_template=html_template,
-        context=context or {},
+        context=stored_context,
     )
+    try:  # wake the piggyback middleware immediately (see its 10s neg-cache)
+        from django.core.cache import cache as _cache
+        _cache.delete("caufa_email_no_pending")
+    except Exception:
+        pass
+    return row
 
 
 def flush_email_queue_async(batch_size=None) -> bool:
@@ -973,7 +1009,7 @@ def flush_email_queue_async(batch_size=None) -> bool:
     return True
 
 
-def queue_and_process_email(subject, recipient_list, html_template, context=None, batch_size=None, defer_worker=False):
+def queue_and_process_email(subject, recipient_list, html_template, context=None, batch_size=None, defer_worker=False, attachments=None):
     """Queue an email and flush the queue after the current transaction commits.
 
     Fire-and-forget by design: the OutgoingEmail row is the durable record,
@@ -1003,12 +1039,20 @@ def queue_and_process_email(subject, recipient_list, html_template, context=None
         pass
 
     _supersede_pending_otp_emails(subject, recipient_list)
+    stored_context = dict(context or {})
+    if attachments:
+        stored_context["_attachments"] = _json_safe(attachments)
     email_record = OutgoingEmail.objects.create(
         recipient_list=recipient_list,
         subject=subject,
         html_template=html_template,
-        context=context or {},
+        context=stored_context,
     )
+    try:  # wake the piggyback middleware immediately (see its 10s neg-cache)
+        from django.core.cache import cache as _cache2
+        _cache2.delete("caufa_email_no_pending")
+    except Exception:
+        pass
 
     if defer_worker:
         # Bulk fan-out: row is durable; the caller flushes once afterwards.
@@ -1368,11 +1412,14 @@ def _send_queued_email(email_record):
             delivery_key=email_record.outgoing_email_id,
         )
     else:
+        queued_context = dict(email_record.context or {})
+        attachments = queued_context.pop("_attachments", [])
         ok = send_html_email(
             subject=email_record.subject,
             recipient_list=email_record.recipient_list,
             html_template=email_record.html_template,
-            context=email_record.context,
+            context=queued_context,
+            attachments=attachments if isinstance(attachments, list) else [],
         )
     if not ok and email_record.retry_count < 2 and not SMTP_AUTH_FAILED and not SMTP_DELIVERY_AMBIGUOUS:
         # Transient SMTP failure (e.g. connection contention between worker
