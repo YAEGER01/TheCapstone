@@ -781,7 +781,18 @@ def send_aid_processing_notice(member, aid_type: str) -> bool:
     )
 
 
-def send_aid_bulk_contribution_notice(contribution_amount: float, aid_type: str, requesting_member_name: str = "A Fellow Member", exclude_member=None) -> bool:
+def _month_label_from_key(month_key: str) -> str:
+    """Convert a ``YYYY-MM`` month key into a readable ``Month Year`` label."""
+    try:
+        year, month = (month_key or "").split("-")
+        month_names = ["January", "February", "March", "April", "May", "June",
+                       "July", "August", "September", "October", "November", "December"]
+        return f"{month_names[int(month) - 1]} {year}"
+    except (ValueError, IndexError, TypeError):
+        return month_key or ""
+
+
+def send_aid_bulk_contribution_notice(contribution_amount: float, aid_type: str, requesting_member_name: str = "A Fellow Member", target_month: str = "", exclude_member=None) -> bool:
     members = Member.objects.exclude(membership_status__iexact="Retired")
     if exclude_member:
         members = members.exclude(member_id_PK=exclude_member.member_id_PK)
@@ -796,6 +807,8 @@ def send_aid_bulk_contribution_notice(contribution_amount: float, aid_type: str,
         "contribution_amount": f"{contribution_amount:,.2f}",
         "aid_type": aid_type,
         "requesting_member_name": requesting_member_name,
+        "target_month": target_month,
+        "target_month_label": _month_label_from_key(target_month) if target_month else "N/A",
     }
 
     return send_html_email_async(
@@ -1185,7 +1198,7 @@ def kick_email_worker(*, batch_size: int = 10) -> bool:
         return False
 
 
-def send_aid_emails(record, table_name, per_member_amount):
+def send_aid_emails(record, table_name, per_member_amount, target_month: str = ""):
     """Send aid emails to eligible contributors and notify the requester of exclusion."""
     from core_system.models import Member, Notification, Contribution
     from core_system.services.notifications import send_member_push
@@ -1262,6 +1275,7 @@ def send_aid_emails(record, table_name, per_member_amount):
         contribution_amount=per_member_amount,
         aid_type=aid_type,
         requesting_member_name=requesting_member_name,
+        target_month=target_month,
         exclude_member=requester if requester else None,
     )
 

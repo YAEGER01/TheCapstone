@@ -90,3 +90,6 @@ scripts/remove_filter_buttons.py
 scripts/db_table_browser.py
 scripts/generate_caufa_pwa_icons.py
 scripts/__pycache__/
+
+
+#python manage.py runserver 0.0.0.0:8000

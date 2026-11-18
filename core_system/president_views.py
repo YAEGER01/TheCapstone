@@ -1674,7 +1674,7 @@ def submit_presidential_aid_decision(request):
             sync_post_contributions_from_setasides(post)
 
             transaction.on_commit(
-                lambda r=record, tn=table_name, pm=per_member_amount: send_aid_emails(r, tn, pm)
+                lambda r=record, tn=table_name, pm=per_member_amount, tm=_aid_claim_month_key(table_name, record): send_aid_emails(r, tn, pm, tm)
             )
 
         else:
@@ -2126,7 +2126,7 @@ def submit_presidential_aid_decision_batch(request):
                     Contribution.objects.bulk_create(contribution_rows)
 
                     transaction.on_commit(
-                        lambda r=record, tn=v.table_name, pm=per_member_amount: send_aid_emails(r, tn, pm)
+                        lambda r=record, tn=v.table_name, pm=per_member_amount, tm=_aid_claim_month_key(v.table_name, record): send_aid_emails(r, tn, pm, tm)
                     )
 
                     member_name = record.member_id_FK.full_name if record is not None and hasattr(record, "member_id_FK") and record.member_id_FK else ""
