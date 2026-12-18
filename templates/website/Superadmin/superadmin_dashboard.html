@@ -237,6 +237,7 @@
                 </svg>
                 <span>President Account</span>
               </div>
+              {% comment %} Hidden per request: System Backfill Account nav entry.
               <div class="menu-subitem" onclick="showPanel('system-backfill-panel', this)">
                 <svg class="sub-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
@@ -244,6 +245,7 @@
                 </svg>
                 <span>System Backfill Account</span>
               </div>
+              {% endcomment %}
               <div class="menu-subitem" onclick="showPanel('role-manager-panel', this)">
                 <svg class="sub-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M12 4.5A7 7 0 105 20.5A7 7 0 0012 4.5ZM12 15a3 3 0 100-6a3 3 0 000 6Z"/>
@@ -252,6 +254,7 @@
               </div>
             </div>
             <div class="nav-label">System</div>
+            {% comment %} Hidden per request: System Settings nav entry.
             <div class="menu-item" onclick="showPanel('system-settings-view', this)">
               <svg class="menu-icon" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="3"/>
@@ -259,6 +262,7 @@
               </svg>
               <span>System Settings</span>
             </div>
+            {% endcomment %}
             <div class="menu-item" onclick="showPanel('audit-trail-panel', this)">
               <svg class="menu-icon" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/>
@@ -275,6 +279,7 @@
               </svg>
               <span>Backup Management</span>
             </div>
+            {% comment %} Hidden per request: Officer Feedback Forms nav entry.
             <a class="menu-item" href="{% url 'feedback_admin' %}">
               <svg class="menu-icon" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
@@ -282,6 +287,7 @@
               </svg>
               <span>Officer Feedback Forms</span>
             </a>
+            {% endcomment %}
           </nav>
         </div>
 
